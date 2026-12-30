@@ -104,6 +104,16 @@ export function missingModules(files) {
 // script must be a packaged file.
 const ASSET_URL = /['"`]\.\/(assets\/[^'"`\n]+)['"`]/g;
 
+/**
+ * Whether the game can play .wav files: some packaged script mentions one. If
+ * none does, the .wav files under assets/ are only the masters of the .mp3
+ * tracks the game streams, and pack-happs.mjs leaves them out.
+ * @param {Map<string, string|Uint8Array>} files UI-root-relative path → contents
+ */
+export function usesWav(files) {
+  return [...files].some(([file, contents]) => /\.(?:js|mjs|html)$/.test(file) && !file.startsWith('vendor/') && /\.wav\b/i.test(text(contents)));
+}
+
 /** @param {Map<string, string|Uint8Array>} files UI-root-relative path → contents */
 export function missingAssets(files) {
   const problems = [];

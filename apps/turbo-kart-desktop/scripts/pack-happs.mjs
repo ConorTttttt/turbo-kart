@@ -20,7 +20,7 @@ import path from 'path';
 import crypto from 'crypto';
 import { execFileSync } from 'child_process';
 import AdmZip from 'adm-zip';
-import { missingModules, missingAssets, specifiers, importMap, resolveBare } from './game-modules.mjs';
+import { missingModules, missingAssets, usesWav, specifiers, importMap, resolveBare } from './game-modules.mjs';
 import { vendorThree } from './vendor-three.mjs';
 import { collectLicenses, manifestFor } from './licenses.mjs';
 
@@ -116,10 +116,10 @@ const addFile = (abs, rel, bytes) => {
   zip.getEntry(rel).header.time = fixedTime;
   uiDigest.update(`${rel}\0`).update(data);
 };
-const walk = (abs, rel) => {
+const walk = (abs, rel, skip = () => false) => {
   if (fs.statSync(abs).isDirectory()) {
-    for (const name of fs.readdirSync(abs).sort()) walk(path.join(abs, name), `${rel}/${name}`);
-  } else {
+    for (const name of fs.readdirSync(abs).sort()) walk(path.join(abs, name), `${rel}/${name}`, skip);
+  } else if (!skip(abs)) {
     addFile(abs, rel);
   }
 };
@@ -128,9 +128,21 @@ for (const f of GAME_FILES) {
   if (!fs.existsSync(abs)) throw new Error(`Game file missing: ${abs}`);
   walk(abs, f);
 }
-for (const f of OPTIONAL_GAME_FILES) {
-  const abs = path.join(GAME_DIR, f);
-  if (fs.existsSync(abs)) walk(abs, f);
+{
+  // The scripts are packed by now. Unless one of them mentions a .wav, those files
+  // are only the masters of the .mp3 music (about 186 MB in 0.5.0): not shipped.
+  const keepWav = usesWav(packed);
+  let files = 0, bytes = 0;
+  const skip = (abs) => {
+    if (keepWav || !/\.wav$/i.test(abs)) return false;
+    files++; bytes += fs.statSync(abs).size;
+    return true;
+  };
+  for (const f of OPTIONAL_GAME_FILES) {
+    const abs = path.join(GAME_DIR, f);
+    if (fs.existsSync(abs)) walk(abs, f, skip);
+  }
+  if (files) step(`left out ${files} unused .wav files (${(bytes / 1e6).toFixed(0)} MB): no game script plays one`);
 }
 addFile(path.join(APP_DIR, 'assets', 'icon.png'), 'icon.png');
 {

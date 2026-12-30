@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import AdmZip from 'adm-zip';
-import { missingModules, missingAssets } from '../scripts/game-modules.mjs';
+import { missingModules, missingAssets, usesWav } from '../scripts/game-modules.mjs';
 
 const HTML = `<!doctype html><script type="importmap">{"imports":{"three":"https://x/three.js","three/addons/":"https://x/addons/"}}</script>
 <script type="module" src="src/main.js"></script>`;
@@ -81,6 +81,14 @@ test('a runtime asset URL whose file is not packaged is reported', () => {
     'src/characters.js: references ./assets/portraits/Racer One.png, which is not packaged',
   ]);
   assert.deepEqual(missingAssets(new Map(Object.entries({ ...base, 'assets/karts/blaze.glb': 'glTF', 'assets/portraits/Racer One.png': 'png' }))), []);
+});
+
+test('.wav files are only needed when a game script mentions one', () => {
+  const uses = (extra: Record<string, string>) => usesWav(files({ 'src/main.js': '', ...extra }));
+  assert.equal(uses({ 'src/audio.js': "const T = { snow: 'blizzard-circuit.mp3' };", 'assets/Music/Blizzard.wav': 'RIFF' }), false);
+  assert.equal(uses({ 'src/audio.js': "const SFX = 'horn.wav';" }), true);
+  assert.equal(uses({ 'src/audio.js': 'const url = `${name}.WAV`;' }), true, 'a name built at run time keeps them too');
+  assert.equal(uses({ 'vendor/three@0.170.0/build/three.module.js': "// 'x.wav'" }), false);
 });
 
 test('the current game source ships every asset it references', { skip: !fs.existsSync(GAME) && `no game at ${GAME}` }, () => {

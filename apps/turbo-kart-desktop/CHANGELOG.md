@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+- Smaller installer: `yarn pack:happs` leaves out `.wav` files under `assets/` unless a
+  game script mentions one (about 186 MB of unused music masters in 0.5.0; the game
+  plays the `.mp3` files).
+- The game's compiled scripts are cached between launches (`codeCache` on the
+  `webhapp` scheme).
+
 ## 0.5.0 — 2026-10-16
 
 ### Added

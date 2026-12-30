@@ -71,7 +71,8 @@ Changing `appId` in `kangaroo.config.ts` renames the binaries Kangaroo looks for
    with a deliberate DNA change);
 4. `hc app pack` `gaming_platform.happ` and `turbo_kart.happ` with the manifests in
    `dna/workdir/*/happ.yaml`;
-5. zip the game's runtime files (`index.html`, `src/`; not `dev/` or `docs/`) plus
+5. zip the game's runtime files (`index.html`, `src/`, `assets/` without `.wav` files no
+   game script mentions; not `dev/` or `docs/`) plus
    `assets/icon.png` (256×256) into `ui.zip`, and `hc web-app pack` `turbo_kart.webhapp`;
 6. write `pouch/turbo_kart.webhapp`, `resources/gaming_platform.happ` and
    `resources/expected-dna-hashes.json`.

@@ -132,7 +132,8 @@ protocol.registerSchemesAsPrivileged([
     scheme: 'webhapp',
     // supportFetchAPI: fetch() of the app's own files (the game's .glb kart models);
     // without it Chromium refuses fetch() for this scheme. Still confined by the CSP.
-    privileges: { standard: true, secure: true, stream: true, supportFetchAPI: true },
+    // codeCache: V8 keeps the game's compiled scripts (Three.js is 1.3 MB) between launches.
+    privileges: { standard: true, secure: true, stream: true, supportFetchAPI: true, codeCache: true },
   },
 ]);
 
