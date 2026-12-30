@@ -59,7 +59,7 @@ impl fmt::Display for TrackName {
 /// The bounds below are part of the contract: every transport enforces them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DeliveryMode {
-    /// Continuously refreshed state (kart state at 20–30 Hz, AI state).
+    /// Continuously refreshed state (kart state at up to 60 Hz, AI state).
     ///
     /// * Unreliable: an object may never arrive, and is never retransmitted.
     /// * Newest wins: an object whose sequence is not above the newest one
@@ -88,7 +88,8 @@ pub enum DeliveryMode {
 /// MTU minus QUIC and MoQ headers), with room to spare.
 pub const LATEST_MAX_PAYLOAD: usize = 1024;
 /// Undelivered `Latest` objects a subscription holds before dropping the oldest.
-/// 4 ticks at 30 Hz is 133 ms, just over the ~100 ms interpolation buffer.
+/// 4 ticks are 67 ms at the 60 Hz a player's kart is sent at, and 133 ms at 30 Hz (AI):
+/// each just over the interpolation buffer at that rate.
 pub const LATEST_QUEUE: usize = 4;
 /// Largest `ReliableOrdered` payload (one race event, brief WP9: 4 KB).
 pub const RELIABLE_MAX_PAYLOAD: usize = 4096;

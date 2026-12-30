@@ -1,5 +1,8 @@
 # E6 netcode smoothing: 30 Hz, render blending, playout clock, collisions, stamps, AI bundles, auto quality
 
+> After 0.5.0: each player's kart is sent at **60 Hz** (AI stays at 30) and the smallest playout
+> delay is **50 ms**. The numbers below describe 0.5.0.
+
 Follows [E6-INTERNET-1-STABILITY.md](E6-INTERNET-1-STABILITY.md) (J1–J8, S1–S3). Status:
 unit- and crate-tested on one machine. **Not yet run in the desktop app or across real
 networks** (see Known limitations).

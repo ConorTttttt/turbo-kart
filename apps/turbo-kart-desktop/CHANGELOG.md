@@ -2,7 +2,14 @@
 
 ## Unreleased
 
+### Added
+- Settings (title and pause menus): graphics quality, volume, and an FPS & ping readout.
+  Choices are kept between launches.
+
 ### Changed
+- Other players' karts are shown closer to where they really are: each player's kart is sent
+  60 times a second (was 30; AI karts stay at 30) and the smallest playout delay is 50 ms
+  (was 100). Works with 0.5.0 players in the same race; the full gain needs both on this version.
 - Smaller installer: `yarn pack:happs` leaves out `.wav` files under `assets/` unless a
   game script mentions one (about 186 MB of unused music masters in 0.5.0; the game
   plays the `.mp3` files).

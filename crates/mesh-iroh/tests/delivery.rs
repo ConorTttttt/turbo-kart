@@ -65,10 +65,21 @@ async fn pair() -> Result<Vec<Node>> {
     Ok(nodes)
 }
 
-/// Latest at 30 Hz for 3 s: every tick arrives (loopback, no loss), strictly
-/// increasing, at ~30 Hz, nothing queued behind.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn latest_at_30hz_delivers_current_state() -> Result<()> {
+    latest_delivers_current_state(30).await
+}
+
+/// The rate the game sends its own kart at.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn latest_at_60hz_delivers_current_state() -> Result<()> {
+    latest_delivers_current_state(60).await
+}
+
+/// Latest at `rate` Hz for 3 s: every tick arrives (loopback, no loss), strictly
+/// increasing, at about that rate, nothing queued behind.
+async fn latest_delivers_current_state(rate: u32) -> Result<()> {
+    let count = rate * 3;
     init_tracing();
     let nodes = pair().await?;
     let mut p = nodes[0].mesh.publish(state(), DeliveryMode::Latest)?;
@@ -81,14 +92,14 @@ async fn latest_at_30hz_delivers_current_state() -> Result<()> {
         let t0 = Instant::now();
         while let Ok(Ok(Some(b))) = tokio::time::timeout(Duration::from_secs(1), s.recv()).await {
             ticks.push(tick_of(&b));
-            if *ticks.last().unwrap() == 89 {
+            if *ticks.last().unwrap() == count - 1 {
                 break;
             }
         }
         (ticks, t0.elapsed(), s.stats())
     });
-    let mut iv = tokio::time::interval(Duration::from_micros(33_333));
-    for t in 0..90 {
+    let mut iv = tokio::time::interval(Duration::from_secs(1) / rate);
+    for t in 0..count {
         iv.tick().await;
         p.send(kart(t))?;
     }
@@ -96,12 +107,12 @@ async fn latest_at_30hz_delivers_current_state() -> Result<()> {
     ensure!(ticks.windows(2).all(|w| w[1] > w[0]), "monotonic");
     let hz = ticks.len() as f64 / took.as_secs_f64();
     println!(
-        "[latest 30Hz] received {}/90, {hz:.1} Hz, stats {stats:?}",
+        "[latest {rate}Hz] received {}/{count}, {hz:.1} Hz, stats {stats:?}",
         ticks.len()
     );
-    assert_eq!(*ticks.last().unwrap(), 89, "newest arrives");
+    assert_eq!(*ticks.last().unwrap(), count - 1, "newest arrives");
     assert!(
-        ticks.len() >= 88,
+        ticks.len() >= count as usize - 2,
         "loopback without loss delivers ~all ticks"
     );
     assert_eq!(stats.stale, 0);
