@@ -16,6 +16,7 @@
 //! (from the control plane): iroh's own address lookup (n0 DNS/pkarr) and the
 //! default n0 relays are never configured.
 
+mod congestion;
 pub mod limits;
 pub mod record;
 mod session;
@@ -144,6 +145,8 @@ impl IrohMeshTransport {
             .receive_window(VarInt::from_u32(CONNECTION_RECEIVE_WINDOW))
             .max_idle_timeout(Some(IDLE_TIMEOUT.try_into().expect("in range")))
             .keep_alive_interval(KEEP_ALIVE)
+            // Lossy links must not hold kart state back (see `congestion`).
+            .congestion_controller_factory(Arc::new(congestion::GameCongestion::default()))
             .build();
         let mut builder = Endpoint::builder(presets::Minimal)
             .alpns(vec![moq_version().alpn().as_bytes().to_vec()])

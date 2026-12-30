@@ -18,6 +18,7 @@ holochain-moq-protocol = { workspace = true }
 moq-net = { workspace = true }
 moq-tokio = { workspace = true }
 iroh = { workspace = true }
+noq-proto = { workspace = true }
 web-transport-iroh = { workspace = true }
 # The session trait web-transport-iroh implements (already in the tree via
 # web-transport-iroh 0.7): `ClosePreserving` wraps it so a peer's close code

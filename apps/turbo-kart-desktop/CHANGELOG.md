@@ -10,6 +10,10 @@
 - Other players' karts are shown closer to where they really are: each player's kart is sent
   60 times a second (was 30; AI karts stay at 30) and the smallest playout delay is 50 ms
   (was 100). Works with 0.5.0 players in the same race; the full gain needs both on this version.
+- Karts (players and AI) stay much closer to live on lossy, long-distance connections. The
+  network layer now uses BBR3 with a minimum window and rate instead of CUBIC, which held
+  updates back after random packet loss. Each player's own app decides how it sends, so the
+  full gain needs everyone on this version; it still races with 0.5.0.
 - Smaller installer: `yarn pack:happs` leaves out `.wav` files under `assets/` unless a
   game script mentions one (about 186 MB of unused music masters in 0.5.0; the game
   plays the `.mp3` files).
