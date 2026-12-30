@@ -8,6 +8,8 @@
   plays the `.mp3` files).
 - The game's compiled scripts are cached between launches (`codeCache` on the
   `webhapp` scheme).
+- The sidecar is built with thin LTO and one codegen unit (30 MB → 24 MB). DNA hashes
+  are unaffected (`dna/` is a separate workspace).
 
 ## 0.5.0 — 2026-10-16
 

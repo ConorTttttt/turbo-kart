@@ -96,6 +96,10 @@ holochain-moq-audio-adapt = { path = "crates/audio-adapt" }
 # Keep debug symbols even in release while the project is young.
 [profile.release]
 debug = true
+# The kart-net sidecar ships from this profile: optimise across crates. The zome
+# wasm has its own workspace and profile (dna/), so DNA hashes do not depend on this.
+lto = "thin"
+codegen-units = 1
 
 # The Holochain conductor dependency tree (sweettest) is huge; dependency
 # debuginfo is what filled the disk. Workspace crates keep full debuginfo.
