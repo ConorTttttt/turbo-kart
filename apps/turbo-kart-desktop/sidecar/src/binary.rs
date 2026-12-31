@@ -102,6 +102,20 @@ pub fn inherited() -> std::io::Result<tokio::net::UnixStream> {
     socket.set_nonblocking(true)?; tokio::net::UnixStream::from_std(socket)
 }
 
+/// Windows: the same inherited fd 3. libuv hands extra stdio handles to the
+/// child through the C runtime's inherited-handle table, and main opens this
+/// one with FILE_FLAG_OVERLAPPED (`'overlapped'` stdio), as tokio requires.
+#[cfg(windows)]
+pub fn inherited() -> std::io::Result<tokio::net::windows::named_pipe::NamedPipeClient> {
+    use std::os::windows::io::RawHandle;
+    extern "C" { fn _get_osfhandle(fd: i32) -> isize; }
+    // Called exactly once, only when trusted main provisions binary_enabled.
+    let handle=unsafe { _get_osfhandle(3) };
+    // -1: not an open descriptor; -2: open but without a handle.
+    if handle == -1 || handle == -2 { return Err(std::io::Error::new(std::io::ErrorKind::NotFound,"no inherited binary channel")); }
+    unsafe { tokio::net::windows::named_pipe::NamedPipeClient::from_raw_handle(handle as RawHandle) }
+}
+
 pub async fn serve<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(stream:S, slot:Arc<NetSlot>,
     tx:mpsc::Sender<Packet>, mut rx:mpsc::Receiver<Packet>) {
     let (mut r,mut w)=tokio::io::split(stream);

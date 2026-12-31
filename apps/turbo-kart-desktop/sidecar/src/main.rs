@@ -59,13 +59,13 @@ fn main() {
         let end = server::run(stream, &key, &public, server::Limits::default(), |p| async move {
             let backend=std::sync::Arc::new(slot::NetSlot::new(conductor::connect_with(&p,&identity,&mode).await?));
             if p.binary_enabled {
-                #[cfg(unix)] {
+                #[cfg(any(unix, windows))] {
                     let pipe=turbo_kart_sidecar::binary::inherited().map_err(|e| protocol::IpcError::new(protocol::IpcErrorCode::Internal,e.to_string()))?;
                     let (tx,rx)=tokio::sync::mpsc::channel(turbo_kart_sidecar::binary::OUTPUT_QUEUE);
                     backend.set_binary(tx.clone()).await;
                     tokio::spawn(turbo_kart_sidecar::binary::serve(pipe,backend.clone(),tx,rx));
                 }
-                #[cfg(not(unix))] return Err(protocol::IpcError::new(protocol::IpcErrorCode::Internal,"binary inherited pipe requires Unix in E6.2"));
+                #[cfg(not(any(unix, windows)))] return Err(protocol::IpcError::new(protocol::IpcErrorCode::Internal,"no inherited binary channel on this platform"));
             }
             Ok::<_,protocol::IpcError>(backend)
         })

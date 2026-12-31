@@ -333,7 +333,7 @@ export class SidecarHost extends EventEmitter {
 
       const child = spawn(this.o.binary, [...(this.o.binaryArgs ?? []), '--endpoint', endpoint], {
         env: {},
-        stdio: this.o.binaryEnabled ? ['pipe', 'ignore', 'pipe', 'pipe'] : ['pipe', 'ignore', 'pipe'],
+        stdio: this.o.binaryEnabled ? ['pipe', 'ignore', 'pipe', process.platform === 'win32' ? 'overlapped' : 'pipe'] : ['pipe', 'ignore', 'pipe'],
       });
       this.child = child;
       if (this.o.binaryEnabled) {
