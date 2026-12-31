@@ -9,8 +9,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: cross-os
-  cancel-in-progress: true
+  group: cross-os-${{ github.sha }}
 env:
   CARGO_PROFILE_RELEASE_DEBUG: 'false'
 defaults:
@@ -84,7 +83,7 @@ jobs:
         with: { name: happs, path: apps/turbo-kart-desktop/spike-happs }
       - run: chmod +x resources/bins/*
       - name: Race
-        run: npx tsx spikes/cross-os/peer.mts
+        run: node --import tsx spikes/cross-os/peer.mts
         env:
           PEER: ${{ matrix.peer }}
           ROLE: ${{ matrix.role }}

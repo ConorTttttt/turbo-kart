@@ -1,5 +1,5 @@
 // One peer of the cross-OS spike (README.md). No Electron.
-//   PEER=linux ROLE=host SEED=<shared> PLAYERS=4 HAPPS=<dir> npx tsx spikes/cross-os/peer.mts
+//   PEER=linux ROLE=host SEED=<shared> PLAYERS=4 HAPPS=<dir> node --import tsx spikes/cross-os/peer.mts
 import { spawn, ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
@@ -130,7 +130,10 @@ async function main() {
     if (b[4] === 2) { if (b[7] === 0) acked++; else { refused++; refusal = b.subarray(56).toString(); } return; }
     if (b[4] === 3 && b[5] === 4) { const r = received[b[6]] ??= { n: 0, lastTick: 0 }; r.n++; r.lastTick = b.readUInt32BE(56 + 2); }
   });
-  await host.start();
+  // A slow machine can still be busy with the new cells (first run on macOS Intel): the app retries too.
+  let starts = 0;
+  await until('starting the sidecar', 240_000, async () => { starts++; await host!.start(); return true; }, 5000);
+  report.sidecarStarts = starts;
   ok('sidecar-control-channel', WIN ? 'named pipe' : 'unix socket');
   const call = (c: any, a: Record<string, unknown> = {}) => host!.request(c, a) as Promise<any>;
   await until('net_init', 180_000, () => call('net_init'), 3000);
