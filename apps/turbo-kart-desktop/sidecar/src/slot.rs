@@ -175,6 +175,8 @@ impl Backend for NetSlot {
             Command::LobbyLeave { lobby_id } => json(self.net()?.lobby_leave(&lobby_id).await?)?,
             Command::OnlineMark => { self.parts.directory.mark_online().await.map_err(control_plane)?; json(serde_json::json!({}))? },
             Command::OnlineCount => json(serde_json::json!({"online": self.parts.directory.count_online().await.map_err(control_plane)?}))?,
+            Command::PlayerNameSet { name } => { self.parts.directory.set_player_name(&name).await.map_err(control_plane)?; json(serde_json::json!({}))? },
+            Command::PlayerNames { agents } => json(serde_json::json!({"names": self.parts.directory.player_names(&agents).await.map_err(control_plane)?}))?,
         };
         Ok((value, None))
     }

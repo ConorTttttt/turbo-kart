@@ -114,6 +114,8 @@ Commands (the allowlist; nothing else is dispatched):
 | `lobby_leave` | `{"lobby_id": str}` | `LeaveOutcome` |
 | `online_mark` | `{}` | `{}` (main's 60 s timer only; no renderer channel) |
 | `online_count` | `{}` | `{"online": u32}`: other agents marked in the last 2–4 min |
+| `player_name_set` | `{name}` | `{}`: the name other players see (at most 16 characters; empty removes it) |
+| `player_names` | `{agents}` | `{"names": [string or null]}`, in the order asked (at most 64) |
 
 `online_mark` / `online_count` need no `net_init`; they call the directory's
 `mark_online` / `count_online` (an `Anchor` link per agent in a 120 s `online.<bucket>`

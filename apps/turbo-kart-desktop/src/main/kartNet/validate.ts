@@ -14,6 +14,11 @@ const MAX_CHARACTER_ID_LEN = 16;
 const MAX_INVITE_CODE_LEN = 64;
 const MAX_RELAY_URLS = 4;
 const MAX_RELAY_URL_LEN = 256;
+// dna/gaming_directory/coordinator/src/lib.rs
+const MAX_PLAYER_NAME_BYTES = 64;
+const MAX_PLAYER_NAMES = 64;
+/** Agent keys are base64url too (53 chars). */
+const AGENT = /^uhCAk[A-Za-z0-9_-]{48}$/;
 export const MAX_LIST_LIMIT = 50;
 export const DEFAULT_LIST_LIMIT = 20;
 /** Lobby ids are base64url action hashes (53 chars); allow some slack, no other characters. */
@@ -86,6 +91,16 @@ export function validate(command: CommandName, input: unknown[]): Validated {
     case 'net_init':
       if (a !== undefined) return bad(`${command} takes no arguments`);
       return { ok: true, args: {} };
+    case 'player_name_set': {
+      const name = str(a, 'name', MAX_PLAYER_NAME_BYTES, 0);
+      return isErr(name) ? { ok: false, error: name } : { ok: true, args: { name } };
+    }
+    case 'player_names': {
+      if (!Array.isArray(a) || a.length > MAX_PLAYER_NAMES || !a.every((x) => typeof x === 'string' && AGENT.test(x))) {
+        return bad(`agents must be an array of at most ${MAX_PLAYER_NAMES} agent keys`);
+      }
+      return { ok: true, args: { agents: [...a] } };
+    }
     case 'lobby_list': {
       const limit = a === undefined ? DEFAULT_LIST_LIMIT : a;
       if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > MAX_LIST_LIMIT) {

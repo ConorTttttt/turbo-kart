@@ -180,6 +180,21 @@ pub struct LobbyIdArgs {
     pub lobby_id: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlayerNameArgs {
+    pub name: String,
+}
+
+/// Most agents one `player_names` may ask about (the DNA's own limit).
+pub const MAX_PLAYER_NAMES: usize = 64;
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentsArgs {
+    pub agents: Vec<String>,
+}
+
 /// `CreateLobbyRequest` with unknown fields refused.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -226,9 +241,13 @@ pub enum Command {
     OnlineMark,
     /// How many other players are online.
     OnlineCount,
+    /// The name other players see for this one (empty: none).
+    PlayerNameSet { name: String },
+    /// The names of these agents.
+    PlayerNames { agents: Vec<String> },
 }
 
-pub const COMMANDS: [&str; 14] = [
+pub const COMMANDS: [&str; 16] = [
     "net_init",
     "lobby_create",
     "lobby_list",
@@ -243,6 +262,8 @@ pub const COMMANDS: [&str; 14] = [
     "session_ready",
     "online_mark",
     "online_count",
+    "player_name_set",
+    "player_names",
 ];
 
 impl Command {
@@ -298,6 +319,14 @@ impl Command {
             "session_ready" => { typed::<Empty>(command,args)?; Self::SessionReady },
             "online_mark" => { typed::<Empty>(command,args)?; Self::OnlineMark },
             "online_count" => { typed::<Empty>(command,args)?; Self::OnlineCount },
+            "player_name_set" => Self::PlayerNameSet { name: typed::<PlayerNameArgs>(command, args)?.name },
+            "player_names" => {
+                let agents = typed::<AgentsArgs>(command, args)?.agents;
+                if agents.len() > MAX_PLAYER_NAMES {
+                    return Err(IpcError::new(IpcErrorCode::BadRequest, format!("{command}: at most {MAX_PLAYER_NAMES} agents")));
+                }
+                Self::PlayerNames { agents }
+            }
             "race_start" => Self::RaceStart { lobby_id: typed::<LobbyIdArgs>(command, args)?.lobby_id },
             "race_get" => Self::RaceGet { lobby_id: typed::<LobbyIdArgs>(command, args)?.lobby_id },
             "lobby_leave" => Self::LobbyLeave {

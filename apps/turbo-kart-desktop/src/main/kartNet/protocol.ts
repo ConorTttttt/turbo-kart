@@ -23,6 +23,8 @@ export const COMMANDS = [
   'session_ready',
   'online_mark',
   'online_count',
+  'player_name_set',
+  'player_names',
 ] as const;
 export type CommandName = (typeof COMMANDS)[number];
 

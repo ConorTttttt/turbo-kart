@@ -137,6 +137,24 @@ impl HolochainPeerDirectory {
         self.call("count_online", &()).await
     }
 
+    /// Set the name other players see for this agent (empty: none).
+    pub async fn set_player_name(&self, name: &str) -> Result<(), DirectoryError> {
+        self.call("set_player_name", &name).await
+    }
+
+    /// The names of `agents`, in the same order.
+    pub async fn player_names(&self, agents: &[String]) -> Result<Vec<Option<String>>, DirectoryError> {
+        let keys = agents.iter().map(|a| crate::parse_agent(a)).collect::<Result<Vec<_>, _>>()?;
+        let names: Vec<Option<String>> = self.call("get_player_names", &keys).await?;
+        if names.len() != agents.len() {
+            return Err(DirectoryError::InvalidResponse {
+                call: "get_player_names",
+                reason: format!("{} names for {} agents", names.len(), agents.len()),
+            });
+        }
+        Ok(names)
+    }
+
     /// Publish presence now: `endpoint`, valid for `PRESENCE_TTL_MS`.
     pub async fn publish_presence(
         &self,
