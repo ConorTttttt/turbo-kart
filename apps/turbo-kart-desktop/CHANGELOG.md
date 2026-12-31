@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- Player names: a player picks a name in the online screens and the others see it in the
+  lobby list, the room, above karts, in the standings and in the results. It is stored on
+  Holochain, signed by the player who wrote it. New calls `playerNameSet` and `playerNames`.
+- Same network as 0.5.0 (no DNA change). A player with an older build shows by character name.
+- An installed profile gets the coordinator zomes its new version came with, at start. Before,
+  new functions reached only fresh installs.
+
 ## 0.5.0 — 2026-10-16
 
 ### Added

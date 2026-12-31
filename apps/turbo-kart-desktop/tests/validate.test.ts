@@ -89,3 +89,11 @@ test('session controls cannot select a roster, endpoint, peer address or track',
     assert.equal(validate(command, [{ track: 'arbitrary' }]).ok, false);
   }
 });
+
+test('player names: main checks shape and size, the DNA decides what a name may contain', () => {
+  const agent = `uhCAk${'a'.repeat(48)}`;
+  for (const name of ['', 'Conor', 'Zoë 🏁']) assert.deepEqual(validate('player_name_set', [name]), { ok: true, args: { name } });
+  for (const bad of ['x'.repeat(65), '🏁'.repeat(17), 7, null, undefined]) assert.equal(code(validate('player_name_set', [bad])), 'bad_request', String(bad));
+  assert.deepEqual(validate('player_names', [[agent]]), { ok: true, args: { agents: [agent] } });
+  for (const bad of [agent, ['../x'], [1], Array(65).fill(agent)]) assert.equal(code(validate('player_names', [bad])), 'bad_request');
+});
