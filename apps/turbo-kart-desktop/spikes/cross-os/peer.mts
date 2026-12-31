@@ -124,7 +124,7 @@ async function main() {
   host = new SidecarHost({
     binary: bin('kart-net-sidecar'), runtimeDir: path.join(os.tmpdir(), 'tk'), binaryEnabled: true, requestTimeoutMs: 60_000,
     binaryArgs: GAME_RELAY ? ['--relay-url', GAME_RELAY] : undefined,
-    provision: (key) => provisionSidecar(admin, key, path.join(root, 'endpoint.key')), log: (l) => log(l.slice(0, 600)),
+    provision: (key) => provisionSidecar(admin, key, path.join(root, 'endpoint.key')), log: (l) => { if (!/diag|kart_rx|dropped_to|race_get failed/.test(l)) log(l.slice(0, 600)); },
   });
   host.on('binary', (b: Buffer) => {
     if (b[4] === 2) { if (b[7] === 0) acked++; else { refused++; refusal = b.subarray(56).toString(); } return; }
@@ -168,6 +168,12 @@ async function main() {
   ok('race-locked', { raceId: race.setup.race_id, players: inRace });
 
   // 5. Direct player-to-player session and kart states.
+  // Peers learn of the race minutes apart on a brand-new network, and each side dials for only
+  // 42 s, so everyone enters at one agreed time (as players told to press Enter race together).
+  const enterAt = race.started_at_ms + Number(env('ENTER_AFTER_MS', '240000'));
+  report.lockedAfterS = Math.round((Date.now() - race.started_at_ms) / 1000);
+  log('entering in', Math.round((enterAt - Date.now()) / 1000), 's; learned of the race after', report.lockedAfterS, 's');
+  await sleep(Math.max(0, enterAt - Date.now()));
   await until('session_start', 120_000, async () => { await call('session_start', { lobby_id: lobby }); return true; }, 3000);
   const st = await until('all players connected', 120_000, async () => { const s = await call('session_status'); return s.state === 'connected' && s; });
   const members = st.members.map((m: any) => m.agent);
