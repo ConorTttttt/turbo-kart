@@ -1,13 +1,15 @@
 // On Linux: prepares what a Windows build needs and must not rebuild (owner
 // decision D2: a rebuilt DNA could get another hash, i.e. another network).
 //
+//   node scripts/prepare-windows-inputs.mjs
 //   TURBO_KART_GAME_DIR=<game at the pinned commit> node scripts/prepare-windows-inputs.mjs
 //
 // 1. checks release-happs/ (the hApps and DNA hashes of the Linux release named
 //    in windows-release-inputs.json, byte for byte) against its pins and against
 //    this tree's expected DNA hashes;
-// 2. packs the game UI with the Linux build's own code (pack-ui.mjs): the result
-//    must have the digest of that release's UI;
+// 2. takes the game UI out of the published .deb named in `ui.deb` or, with
+//    TURBO_KART_GAME_DIR, packs it with the Linux build's own code (pack-ui.mjs);
+//    either way it must have the pinned digest;
 // 3. generates the Rust licence inventory for the Windows target;
 // 4. writes windows-inputs/, with the digests of everything in inputs.json, which
 //    the Windows build and the install check compare against.
@@ -15,7 +17,9 @@
 // A new release: copy its five files into release-happs/, run with --pin (after
 // checking the release's own SHA256SUMS), and set `source_release`.
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
+import { execFileSync } from 'child_process';
 import { collectLicenses } from './licenses.mjs';
 import { packUi } from './pack-ui.mjs';
 import { vendorThree } from './vendor-three.mjs';
@@ -37,14 +41,25 @@ for (const [f, want] of Object.entries(RELEASE.files)) {
 }
 
 const uiDir = path.join(INPUTS_DIR, 'ui');
-const { packed } = await packUi({ appDir: APP_DIR, repo: REPO, gameDir: path.resolve(process.env.TURBO_KART_GAME_DIR ?? path.join(REPO, '../turbo-kart-rally-main')), step: (m) => step(tag, m) });
-for (const [rel, bytes] of packed) {
-  fs.mkdirSync(path.dirname(path.join(uiDir, rel)), { recursive: true });
-  fs.writeFileSync(path.join(uiDir, rel), bytes);
+if (process.env.TURBO_KART_GAME_DIR) {
+  const { packed } = await packUi({ appDir: APP_DIR, repo: REPO, gameDir: path.resolve(process.env.TURBO_KART_GAME_DIR), step: (m) => step(tag, m) });
+  for (const [rel, bytes] of packed) {
+    fs.mkdirSync(path.dirname(path.join(uiDir, rel)), { recursive: true });
+    fs.writeFileSync(path.join(uiDir, rel), bytes);
+  }
+} else {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tk-win-inputs-'));
+  const deb = path.join(tmp, 'source.deb');
+  step(tag, `game UI from ${RELEASE.ui.deb}`);
+  execFileSync('curl', ['-fsSL', '--retry', '4', '-o', deb, RELEASE.ui.deb], { stdio: 'inherit' });
+  requireFile(deb, RELEASE.ui.deb_sha256, undefined, 'published .deb');
+  execFileSync('dpkg-deb', ['-x', deb, path.join(tmp, 'x')]);
+  fs.cpSync(path.join(tmp, 'x/opt/Turbo Kart Rally/resources/app.asar.unpacked/resources/ui'), uiDir, { recursive: true });
+  fs.rmSync(tmp, { recursive: true, force: true });
 }
 const ui = uiDigest(uiDir);
 if (pin) {
-  RELEASE.ui = ui;
+  Object.assign(RELEASE.ui, ui);
   fs.writeFileSync(path.join(APP_DIR, 'windows-release-inputs.json'), JSON.stringify(RELEASE, null, 2) + '\n');
 } else if (ui.files !== RELEASE.ui.files || ui.digest !== RELEASE.ui.digest) {
   throw new Error(`the game UI is ${ui.files} files, ${ui.digest}; release ${RELEASE.source_release.version} has ${RELEASE.ui.files}, ${RELEASE.ui.digest}. Is the game at commit ${RELEASE.source_release.game_commit}, and are this tree's crates and npm packages the release's?`);
@@ -62,7 +77,7 @@ fs.writeFileSync(path.join(INPUTS_DIR, 'inputs.json'), JSON.stringify({
   source_release: RELEASE.source_release,
   dna_hashes: JSON.parse(fs.readFileSync(path.join(INPUTS_DIR, 'expected-dna-hashes.json'), 'utf-8')),
   files: RELEASE.files,
-  ui: { ...ui, LICENSE: sha256(packed.get('LICENSE')), NOTICE: sha256(packed.get('NOTICE')) },
+  ui: { ...ui, LICENSE: sha256File(path.join(uiDir, 'LICENSE')), NOTICE: sha256File(path.join(uiDir, 'NOTICE')) },
   licences,
 }, null, 2) + '\n');
 requireInputs();

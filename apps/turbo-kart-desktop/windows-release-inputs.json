@@ -41,7 +41,10 @@
     }
   },
   "ui": {
-    "files": 115,
-    "digest": "d9d3859cf7bebc1481b3a8a04c87c01b952fbf7274956765093021bd3ee46dc7"
+    "comment": "Until the 0.5.1 test version is published, the game UI of the published 0.5.0.",
+    "deb": "https://github.com/ConorTttttt/turbo-kart/releases/download/v0.5.0/dev.holochain-moq.turbo-kart_0.5.0_amd64.deb",
+    "deb_sha256": "d99e1cb3e70fe35c6a2591fa76c28727ba123348044057155b069921dc3347bc",
+    "files": 91,
+    "digest": "0278d129b9dbed6fa62e61bbd38366df8af2ac6c55a4b942d8e529755c011a35"
   }
 }

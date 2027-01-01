@@ -29,10 +29,7 @@ jobs:
           npx -y yarn@1.22.22 install --frozen-lockfile --ignore-scripts
           node node_modules/electron/install.js
           (cd ../.. && cargo fetch --locked) & (cd ../../dna && cargo fetch --locked); wait
-      - uses: actions/checkout@v4
-        with: { repository: ConorTttttt/turbo-kart-rally-main, ref: 16cb44eaf180778bc21e054ca2eba8e759aea721, path: game }
       - run: node scripts/prepare-windows-inputs.mjs
-        env: { TURBO_KART_GAME_DIR: '${{ github.workspace }}/game' }
       - uses: actions/upload-artifact@v4
         with: { name: windows-inputs, path: apps/turbo-kart-desktop/windows-inputs }
 
