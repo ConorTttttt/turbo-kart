@@ -10,6 +10,7 @@ holochain-moq-protocol = { workspace = true }
 holochain-moq-node = { workspace = true }
 holochain-moq-hdk-bridge = { workspace = true }
 holochain-moq-turbo-kart = { path = "../turbo-kart" }
+holochain-moq-kart-records = { path = "../kart-records" }
 # WP8: race admission produces the generic mesh roster (no iroh, no Holochain in mesh).
 holochain-moq-mesh = { workspace = true }
 holo_hash = "=0.7.0"

@@ -1806,6 +1806,7 @@ name = "holochain-moq-kart-net"
 version = "0.1.0"
 dependencies = [
  "holochain-moq-hdk-bridge",
+ "holochain-moq-kart-records",
  "holochain-moq-node",
  "holochain-moq-protocol",
  "holochain-moq-turbo-kart",
@@ -1814,6 +1815,13 @@ dependencies = [
  "serde_json",
  "thiserror 1.0.69",
  "tokio",
+]
+
+[[package]]
+name = "holochain-moq-kart-records"
+version = "0.1.0"
+dependencies = [
+ "serde",
 ]
 
 [[package]]
@@ -1939,6 +1947,7 @@ dependencies = [
  "async-trait",
  "holo_hash",
  "holochain-moq-hdk-bridge",
+ "holochain-moq-kart-records",
  "holochain-moq-mesh",
  "holochain-moq-node",
  "holochain-moq-protocol",
@@ -6205,6 +6214,7 @@ dependencies = [
  "holochain-moq-hdk-bridge",
  "holochain-moq-host",
  "holochain-moq-kart-net",
+ "holochain-moq-kart-records",
  "holochain-moq-kart-wire",
  "holochain-moq-mesh",
  "holochain-moq-mesh-iroh",

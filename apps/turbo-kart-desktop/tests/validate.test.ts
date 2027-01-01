@@ -97,3 +97,16 @@ test('player names: main checks shape and size, the DNA decides what a name may 
   assert.deepEqual(validate('player_names', [[agent]]), { ok: true, args: { agents: [agent] } });
   for (const bad of [agent, ['../x'], [1], Array(65).fill(agent)]) assert.equal(code(validate('player_names', [bad])), 'bad_request');
 });
+
+test('results and lap boards: closed shapes and bounds', () => {
+  assert.deepEqual(validate('result_save', [31_250]), { ok: true, args: { best_lap_ms: 31_250 } });
+  assert.deepEqual(validate('result_save', [null]), { ok: true, args: { best_lap_ms: null } });
+  assert.deepEqual(validate('result_checks', ['uhCkkX']), { ok: true, args: { result_id: 'uhCkkX' } });
+  const board = { track_id: 'palm-cove', class: '100cc', limit: 20 };
+  assert.deepEqual(validate('lap_board', [board]), { ok: true, args: board });
+  for (const a of [undefined, 0, -1, 1.5, 600_001, '30000', { best_lap_ms: 1 }]) assert.equal(code(validate('result_save', [a])), 'bad_request');
+  for (const a of ['', 'a/b', null]) assert.equal(code(validate('result_checks', [a])), 'bad_request');
+  for (const p of [{ limit: 0 }, { limit: 51 }, { track_id: 7 }, { class: 'x'.repeat(9) }, { extra: 1 }]) {
+    assert.equal(code(validate('lap_board', [{ ...board, ...p }])), 'bad_request');
+  }
+});

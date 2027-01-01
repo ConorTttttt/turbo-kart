@@ -49,6 +49,11 @@ pub struct NetSlot {
     session: tokio::sync::Mutex<Option<crate::realtime::Session>>,
     binary_tx: tokio::sync::Mutex<Option<tokio::sync::mpsc::Sender<crate::binary::Packet>>>,
     generation: std::sync::atomic::AtomicU32,
+    /// The last race this player left before its result was saved.
+    ended: tokio::sync::Mutex<Option<crate::result::Ended>>,
+    /// The last saved result: (race id, result id). Held across the write, so
+    /// two requests for one race cannot both write it.
+    saved: tokio::sync::Mutex<Option<(String, String)>>,
 }
 
 impl NetSlot {
@@ -60,6 +65,8 @@ impl NetSlot {
             session: tokio::sync::Mutex::new(None),
             binary_tx: tokio::sync::Mutex::new(None),
             generation: std::sync::atomic::AtomicU32::new(0),
+            ended: tokio::sync::Mutex::new(None),
+            saved: tokio::sync::Mutex::new(None),
         }
     }
 
@@ -69,7 +76,36 @@ impl NetSlot {
     }
     pub async fn stop_session(&self) {
         let mut slot = self.session.lock().await;
-        if let Some(session) = slot.take() { session.stop().await; }
+        if let Some(session) = slot.take() {
+            // Leaving the results screen early must not lose the result.
+            *self.ended.lock().await = crate::result::Ended::of(&session).ok();
+            session.stop().await;
+        }
+    }
+    /// Save this player's result of the race that just ended: the live session's
+    /// once the host completed it (nothing is being raced any more), or the one
+    /// kept when the session stopped. Only the best lap comes from the renderer.
+    async fn save_result(&self, best_lap_ms: Option<u32>) -> Result<Value, IpcError> {
+        let ended = {
+            let slot = self.session.lock().await;
+            match slot.as_ref() {
+                Some(s) => {
+                    let e = crate::result::Ended::of(s)?;
+                    if !e.completed { return Err(IpcError::new(IpcErrorCode::RaceNotReady, "the race is still running")); }
+                    e
+                }
+                None => self.ended.lock().await.clone().ok_or_else(|| IpcError::new(IpcErrorCode::NotFound, "no finished race to save"))?,
+            }
+        };
+        let result = ended.result(best_lap_ms)?;
+        let mut saved = self.saved.lock().await;
+        if let Some((race, id)) = saved.as_ref() {
+            if *race == result.race_id { return Ok(serde_json::json!({ "result_id": id })); }
+        }
+        let race = result.race_id.clone();
+        let id = self.net()?.result_save(result).await?;
+        *saved = Some((race, id.clone()));
+        Ok(serde_json::json!({ "result_id": id }))
     }
     fn disconnected(&self) -> Value { serde_json::json!({"state":"disconnected","realtime_active":false,"zome_calls":self.parts.zome_calls.load(Ordering::Relaxed)}) }
     fn net(&self) -> Result<&KartNet, IpcError> {
@@ -106,6 +142,14 @@ impl Backend for NetSlot {
                 let s=slot.as_ref().ok_or_else(|| IpcError::new(IpcErrorCode::NotInitialised,"no realtime session"))?;
                 if let Some(r)=&s.race { r.renderer_ready(); }
                 return Ok((s.status(self.parts.zome_calls.load(Ordering::Relaxed)),None));
+            },
+            Command::ResultSave { best_lap_ms } => return Ok((self.save_result(*best_lap_ms).await?, None)),
+            Command::ResultChecks { result_id } => {
+                // Allowed beside a completed race (its results screen), never during one.
+                if let Some(s) = self.session.lock().await.as_ref() {
+                    if !crate::result::Ended::of(s).is_ok_and(|e| e.completed) { return Err(IpcError::new(IpcErrorCode::Busy, "the race is still running")); }
+                }
+                return Ok((json(self.net()?.result_checks(result_id).await?)?, None));
             },
             Command::SessionStatus => {
                 let slot=self.session.lock().await;
@@ -165,7 +209,7 @@ impl Backend for NetSlot {
                 let events = fresh.load(Ordering::SeqCst).then(|| net.lobby_events());
                 return Ok((json(status)?, events));
             }
-            Command::SessionStart { .. } | Command::SessionStatus | Command::SessionStop | Command::SessionReady => unreachable!(),
+            Command::SessionStart { .. } | Command::SessionStatus | Command::SessionStop | Command::SessionReady | Command::ResultSave { .. } | Command::ResultChecks { .. } => unreachable!(),
             Command::RaceStart { lobby_id } => json(self.net()?.race_start(&lobby_id).await?)?,
             Command::RaceGet { lobby_id } => json(self.net()?.race_get(&lobby_id).await?)?,
             Command::LobbyCreate(r) => json(self.net()?.lobby_create(r).await?)?,
@@ -175,6 +219,7 @@ impl Backend for NetSlot {
             Command::LobbyLeave { lobby_id } => json(self.net()?.lobby_leave(&lobby_id).await?)?,
             Command::OnlineMark => { self.parts.directory.mark_online().await.map_err(control_plane)?; json(serde_json::json!({}))? },
             Command::OnlineCount => json(serde_json::json!({"online": self.parts.directory.count_online().await.map_err(control_plane)?}))?,
+            Command::LapBoard { track_id, class, limit } => json(serde_json::json!({"laps": self.net()?.lap_board(&holochain_moq_kart_records::LapBoardInput { track_id, class, limit }).await?}))?,
             Command::PlayerNameSet { name } => { self.parts.directory.set_player_name(&name).await.map_err(control_plane)?; json(serde_json::json!({}))? },
             Command::PlayerNames { agents } => json(serde_json::json!({"names": self.parts.directory.player_names(&agents).await.map_err(control_plane)?}))?,
         };

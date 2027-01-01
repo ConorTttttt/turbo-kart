@@ -10,6 +10,7 @@ holochain-moq-protocol = { workspace = true }
 holochain-moq-node = { workspace = true }
 holochain-moq-hdk-bridge = { workspace = true }
 holochain-moq-turbo-kart = { path = "../turbo-kart" }
+holochain-moq-kart-records = { path = "../kart-records" }
 holochain-moq-turbo-kart-client = { path = "../turbo-kart-client" }
 serde = { workspace = true }
 tokio = { workspace = true }

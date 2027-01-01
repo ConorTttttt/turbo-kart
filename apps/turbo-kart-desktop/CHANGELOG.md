@@ -6,6 +6,12 @@
 - Player names: a player picks a name in the online screens and the others see it in the
   lobby list, the room, above karts, in the standings and in the results. It is stored on
   Holochain, signed by the player who wrote it. New calls `playerNameSet` and `playerNames`.
+- Race results on Holochain: after an online single race each player's app saves their finish
+  time, place and best lap, signed by the player. The results screen shows "Saved on Holochain"
+  and how many other players' computers have checked it. New calls `resultSave`, `resultChecks`.
+- Lap Records on the title screen: each driver's fastest online lap, per course and speed class.
+  New call `lapBoard`. Cups do not count yet: a cup's lobby does not record which course a lap
+  was on. Test with two real conductors: `yarn test:records`.
 - Same network as 0.5.0 (no DNA change). A player with an older build shows by character name.
 - An installed profile gets the coordinator zomes its new version came with, at start. Before,
   new functions reached only fresh installs.

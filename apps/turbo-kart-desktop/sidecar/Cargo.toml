@@ -37,6 +37,7 @@ holochain-moq-mesh-iroh = { workspace = true }
 holochain-moq-host = { path = "../../../crates/host" }
 holochain-moq-turbo-kart-client = { path = "../../../crates/turbo-kart-client" }
 holochain-moq-turbo-kart = { path = "../../../crates/turbo-kart" }
+holochain-moq-kart-records = { path = "../../../crates/kart-records" }
 bytes = { workspace = true }
 sha2 = { workspace = true }
 anyhow = { workspace = true }

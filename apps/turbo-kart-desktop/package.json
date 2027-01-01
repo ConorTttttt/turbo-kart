@@ -33,6 +33,7 @@
     "test-runs": "node scripts/test-run.mjs",
     "test:single-player": "sh scripts/with-clean-env.sh node scripts/single-player-test.mjs both",
     "test:unit": "node --import tsx --test tests/*.test.ts",
+    "test:records": "node --import tsx scripts/records-test.mts",
     "typecheck:node": "tsc --noEmit -p tsconfig.node.json --composite false",
     "typecheck:web": "tsc --noEmit -p tsconfig.web.json --composite false",
     "typecheck": "yarn typecheck:node && yarn typecheck:web",

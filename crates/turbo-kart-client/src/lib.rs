@@ -22,6 +22,9 @@ use holo_hash::ActionHash;
 use holochain_moq_hdk_bridge::{
     call_zome, parse_action_hash, ConductorConfig, HolochainPeerDirectory, ZomeCaller,
 };
+use holochain_moq_kart_records::{
+    LapBoardInput, LapRecord, ResultChecks, MAX_LAP_BOARD,
+};
 use holochain_moq_node::DirectoryError;
 use holochain_moq_protocol::{AgentPubKeyB64, SignedPresence};
 use holochain_moq_turbo_kart::{
@@ -284,6 +287,35 @@ impl TurboKartClient {
             .into());
         }
         Ok(entries)
+    }
+
+    /// Each driver's fastest lap on a course and speed class, fastest first.
+    pub async fn lap_board(&self, input: &LapBoardInput) -> Result<Vec<LapRecord>, KartError> {
+        if kart::track(&input.track_id).is_none() {
+            return Err(KartError::InvalidRecord(LobbyError::Track(
+                input.track_id.clone(),
+            )));
+        }
+        if !kart::CLASSES.contains(&input.class.as_str()) {
+            return Err(KartError::InvalidRecord(LobbyError::Class(
+                input.class.clone(),
+            )));
+        }
+        let rows: Vec<LapRecord> = self.call("get_lap_board", input).await?;
+        if rows.len() > input.limit.min(MAX_LAP_BOARD) as usize {
+            return Err(DirectoryError::InvalidResponse {
+                call: "get_lap_board",
+                reason: format!("{} rows for limit {}", rows.len(), input.limit),
+            }
+            .into());
+        }
+        Ok(rows)
+    }
+
+    /// How many other computers have checked a result this agent saved.
+    pub async fn result_checks(&self, result_id: &str) -> Result<ResultChecks, KartError> {
+        parse_action_hash(result_id, "get_result_checks")?;
+        self.call("get_result_checks", &result_id).await
     }
 }
 

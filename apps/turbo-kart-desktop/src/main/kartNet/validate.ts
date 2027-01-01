@@ -12,6 +12,7 @@ const MAX_TRACK_ID_LEN = 32;
 const MAX_CLASS_LEN = 8;
 const MAX_CHARACTER_ID_LEN = 16;
 const MAX_INVITE_CODE_LEN = 64;
+const MAX_LAP_MS = 600_000;
 const MAX_RELAY_URLS = 4;
 const MAX_RELAY_URL_LEN = 256;
 // dna/gaming_directory/coordinator/src/lib.rs
@@ -91,6 +92,29 @@ export function validate(command: CommandName, input: unknown[]): Validated {
     case 'net_init':
       if (a !== undefined) return bad(`${command} takes no arguments`);
       return { ok: true, args: {} };
+    case 'result_save': {
+      // The rest of the result comes from the sidecar's own view of the race.
+      if (a !== null && (typeof a !== 'number' || !Number.isInteger(a) || a < 1 || a > MAX_LAP_MS)) {
+        return bad(`best_lap_ms must be null or an integer 1..${MAX_LAP_MS}`);
+      }
+      return { ok: true, args: { best_lap_ms: a } };
+    }
+    case 'result_checks': {
+      const id = lobbyId(a);
+      return isErr(id) ? bad('result_id must be 1..64 characters of [A-Za-z0-9_-]') : { ok: true, args: { result_id: id } };
+    }
+    case 'lap_board': {
+      const o = closed(a, 'request', ['track_id', 'class', 'limit'], []);
+      if (isErr(o)) return { ok: false, error: o };
+      const track_id = str(o.track_id, 'track_id', MAX_TRACK_ID_LEN);
+      const cls = str(o.class, 'class', MAX_CLASS_LEN);
+      if (isErr(track_id)) return { ok: false, error: track_id };
+      if (isErr(cls)) return { ok: false, error: cls };
+      if (typeof o.limit !== 'number' || !Number.isInteger(o.limit) || o.limit < 1 || o.limit > MAX_LIST_LIMIT) {
+        return bad(`limit must be an integer 1..${MAX_LIST_LIMIT}`);
+      }
+      return { ok: true, args: { track_id, class: cls, limit: o.limit } };
+    }
     case 'player_name_set': {
       const name = str(a, 'name', MAX_PLAYER_NAME_BYTES, 0);
       return isErr(name) ? { ok: false, error: name } : { ok: true, args: { name } };

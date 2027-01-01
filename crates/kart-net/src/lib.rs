@@ -25,6 +25,7 @@
 use std::sync::Arc;
 
 use holochain_moq_hdk_bridge::{ConductorConfig, HolochainPeerDirectory, ZomeCaller};
+use holochain_moq_kart_records::{LapBoardInput, LapRecord, ResultChecks};
 use holochain_moq_node::{DirectoryError, PeerDirectory};
 use holochain_moq_protocol::AgentPubKeyB64;
 use holochain_moq_turbo_kart::{
@@ -455,6 +456,20 @@ impl KartNet {
         let record = self.client.start_race(lobby_id).await?;
         self.emit(LobbyEvent::Updated { state: self.read(lobby_id).await? });
         Ok(record)
+    }
+
+    /// `result_save`: this player's own result, as an entry on their chain.
+    /// The caller (the sidecar) takes it from the race's accepted progress.
+    pub async fn result_save(&self, result: kart::RaceResult) -> Result<String, NetError> {
+        Ok(self.client.publish_result(result).await?)
+    }
+
+    pub async fn result_checks(&self, result_id: &str) -> Result<ResultChecks, NetError> {
+        Ok(self.client.result_checks(result_id).await?)
+    }
+
+    pub async fn lap_board(&self, input: &LapBoardInput) -> Result<Vec<LapRecord>, NetError> {
+        Ok(self.client.lap_board(input).await?)
     }
 
     async fn read(&self, lobby_id: &str) -> Result<LobbyState, NetError> {

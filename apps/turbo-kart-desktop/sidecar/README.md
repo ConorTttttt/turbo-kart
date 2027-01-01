@@ -115,6 +115,9 @@ Commands (the allowlist; nothing else is dispatched):
 | `online_mark` | `{}` | `{}` (main's 60 s timer only; no renderer channel) |
 | `online_count` | `{}` | `{"online": u32}`: other agents marked in the last 2–4 min |
 | `player_name_set` | `{name}` | `{}`: the name other players see (at most 16 characters; empty removes it) |
+| `result_save` | `{"best_lap_ms": u32 or null}` | `{"result_id": str}`: saves this player's result of the race that just ended (time and place come from the sidecar's accepted progress). Repeating it returns the same id. `race_not_ready` while racing |
+| `result_checks` | `{"result_id": str}` | `{"validators": u32}`: other computers that validated it (this computer's own results only) |
+| `lap_board` | `{"track_id", "class", "limit"}` | `{"laps": [LapRecord]}`: each driver's fastest lap, fastest first |
 | `player_names` | `{agents}` | `{"names": [string or null]}`, in the order asked (at most 64) |
 
 `online_mark` / `online_count` need no `net_init`; they call the directory's
