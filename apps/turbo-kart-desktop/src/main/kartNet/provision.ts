@@ -116,52 +116,44 @@ export async function provisionSidecar(admin: AdminWebsocket, signingKey: string
     await sidecarInterface(admin, KART_APP_ID),
   ];
 
-  const secret = new Uint8Array(crypto.randomBytes(64));
-  const grant = await admin.grantZomeCallCapability({
-    cell_id: kartCell,
-    cap_grant: {
+  // In parallel: the first grant in a new cell also runs its zomes' init, which can wait up to a
+  // minute per cell for peers that have just gone offline (135 s for all three, one by one, on Windows).
+  const grantTo = async (cell_id: CellId, zome: string, functions: readonly string[]) => {
+    const secret = new Uint8Array(crypto.randomBytes(64));
+    const action_hash = await admin.grantZomeCallCapability({ cell_id, cap_grant: {
       tag: CAP_GRANT_TAG,
-      functions: { type: 'listed', value: KART_LOBBY_FUNCTIONS.map((f) => [KART_ZOME, f]) },
+      functions: { type: 'listed', value: functions.map((f) => [zome, f]) },
       access: { type: 'assigned', value: { secret, assignees: [decodeHashFromBase64(signingKey)] } },
-    },
-  });
-  const platformSecret = new Uint8Array(crypto.randomBytes(64));
-  let platformGrant: Uint8Array;
-  try {
-    platformGrant = await admin.grantZomeCallCapability({ cell_id: platformCell, cap_grant: {
-      tag: CAP_GRANT_TAG,
-      functions: { type: 'listed', value: PLATFORM_FUNCTIONS.map(f => ['moq_directory', f]) },
-      access: { type: 'assigned', value: { secret: platformSecret, assignees: [decodeHashFromBase64(signingKey)] } },
     } });
-  } catch (e) {
-    await admin.revokeZomeCallCapability({ action_hash: grant, cell_id: kartCell });
-    throw e;
-  }
-  const extras = (await Promise.all(EXTRA_APPS.map(async ({ key, appId, role, functions }) => {
+    return { cell_id, secret, action_hash };
+  };
+  const core = Promise.allSettled([
+    grantTo(kartCell, KART_ZOME, KART_LOBBY_FUNCTIONS),
+    grantTo(platformCell, 'moq_directory', PLATFORM_FUNCTIONS),
+  ]);
+  const optional = Promise.all(EXTRA_APPS.map(async ({ key, appId, role, functions }) => {
     const cell = extraCell(apps, agent, appId, role);
     if (!cell) return [];
     try {
       const port = await sidecarInterface(admin, appId);
-      const extraSecret = new Uint8Array(crypto.randomBytes(64));
-      const extraGrant = await admin.grantZomeCallCapability({ cell_id: cell, cap_grant: {
-        tag: CAP_GRANT_TAG,
-        functions: { type: 'listed', value: functions.map((f): [string, string] => [role, f]) },
-        access: { type: 'assigned', value: { secret: extraSecret, assignees: [decodeHashFromBase64(signingKey)] } },
-      } });
-      return [{ key, appId, cell, grant: extraGrant, secret: extraSecret, port }];
+      return [{ key, appId, port, ...(await grantTo(cell, role, functions)) }];
     } catch (e) {
       console.error(`${appId} is off: ${e instanceof Error ? e.message : e}`);
       return [];
     }
-  }))).flat();
+  }));
+  const [kartGrant, platformGrant] = await core;
+  const extras = (await optional).flat();
   const revoke = async () => {
-    const settled = await Promise.allSettled([
-      admin.revokeZomeCallCapability({ action_hash: grant, cell_id: kartCell }),
-      admin.revokeZomeCallCapability({ action_hash: platformGrant, cell_id: platformCell }),
-      ...extras.map((x) => admin.revokeZomeCallCapability({ action_hash: x.grant, cell_id: x.cell })),
-    ]);
+    const granted = [...[kartGrant, platformGrant].flatMap((g) => (g.status === 'fulfilled' ? [g.value] : [])), ...extras];
+    const settled = await Promise.allSettled(granted.map(({ action_hash, cell_id }) => admin.revokeZomeCallCapability({ action_hash, cell_id })));
     for (const r of settled) if (r.status === 'rejected') throw r.reason;
   };
+  if (kartGrant.status === 'rejected' || platformGrant.status === 'rejected') {
+    await revoke().catch(() => undefined);
+    throw kartGrant.status === 'rejected' ? kartGrant.reason : (platformGrant as PromiseRejectedResult).reason;
+  }
+  const { secret } = kartGrant.value, platformSecret = platformGrant.value.secret;
   try {
     const token = async (installed_app_id: string) =>
       (await admin.issueAppAuthenticationToken({

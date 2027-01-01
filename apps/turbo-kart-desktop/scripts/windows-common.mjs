@@ -1,5 +1,6 @@
 // E7.WINDOWS.1: shared checks for the Windows package (prepare on Linux,
-// build and verify on Windows). Pins: windows-release-inputs.json.
+// build and verify on Windows). Pins: windows-release-inputs.json
+// and windows-inputs/inputs.json.
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
@@ -8,7 +9,11 @@ import { fileURLToPath } from 'url';
 // fileURLToPath: correct for Windows drive letters and paths with spaces.
 export const APP_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const INPUTS_DIR = path.join(APP_DIR, 'windows-inputs');
-export const PINS = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'windows-release-inputs.json'), 'utf-8'));
+/** What is pinned in the tree: the Linux release to take files from, and the native binaries. */
+export const RELEASE = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'windows-release-inputs.json'), 'utf-8'));
+/** The release's files prepare-windows-inputs.mjs verified, plus what it generated. */
+export const inputs = () => JSON.parse(fs.readFileSync(path.join(INPUTS_DIR, 'inputs.json'), 'utf-8'));
+export const LICENCE_INPUTS = ['three.js-LICENSE.txt', 'CAL-1.0.txt', 'RUST-CRATES.txt'];
 
 export const sha256 = (bytes) => crypto.createHash('sha256').update(bytes).digest('hex');
 export const sha256File = (file) => sha256(fs.readFileSync(file));
@@ -33,7 +38,7 @@ export function treeFiles(dir, rel = '.') {
   return out.sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)));
 }
 
-/** windows-release-inputs.json `ui.digest_rule` (bytewise): { files, digest }. */
+/** sha256 of the lines '<sha256>  ./<path>\n' of every file, in byte order: { files, digest }. */
 export function uiDigest(uiDir) {
   const files = treeFiles(uiDir);
   const lines = files.map((f) => `${sha256File(path.join(uiDir, f))}  ${f}\n`).join('');
@@ -41,36 +46,33 @@ export function uiDigest(uiDir) {
 }
 
 export function requireUi(uiDir) {
+  const { ui } = inputs();
   const { files, digest } = uiDigest(uiDir);
-  if (files !== PINS.ui.files || digest !== PINS.ui.tree_digest_bytewise) {
-    throw new Error(`game UI in ${uiDir}: ${files} files, digest ${digest}; pinned ${PINS.ui.files} files, ${PINS.ui.tree_digest_bytewise}`);
+  if (files !== ui.files || digest !== ui.digest) {
+    throw new Error(`game UI in ${uiDir}: ${files} files, digest ${digest}; expected ${ui.files} files, ${ui.digest}`);
   }
-  requireFile(path.join(uiDir, 'LICENSE'), PINS.ui.LICENSE, undefined, 'original Turbo Kart Rally LICENSE');
-  requireFile(path.join(uiDir, 'NOTICE'), PINS.ui.NOTICE, undefined, 'NOTICE');
   return digest;
 }
 
-/** The DNA hashes file must name exactly the pinned DNA hashes. */
-export function requireDnaHashes(file) {
-  requireFile(file, PINS.files['expected-dna-hashes.json'].sha256);
+/** The DNA hashes file must name exactly `want` (by default: the prepared inputs'). */
+export function requireDnaHashes(file, want = inputs().dna_hashes) {
   const got = JSON.parse(fs.readFileSync(file, 'utf-8'));
-  for (const [role, hash] of Object.entries(PINS.dna_hashes)) {
-    if (got[role] !== hash) throw new Error(`${file}: ${role} is ${got[role]}, pinned ${hash}`);
+  for (const [role, hash] of Object.entries(want)) {
+    if (got[role] !== hash) throw new Error(`${file}: ${role} is ${got[role]}, expected ${hash}`);
   }
-  if (Object.keys(got).length !== Object.keys(PINS.dna_hashes).length) throw new Error(`${file}: unexpected roles ${Object.keys(got)}`);
+  if (Object.keys(got).length !== Object.keys(want).length) throw new Error(`${file}: unexpected roles ${Object.keys(got)}`);
 }
 
-/** The files of the signed-results and player courses networks: shipped only once a release pins them (the app runs without). */
-export const RESULTS_FILES = ['race_results.happ', 'expected-results-dna-hash.json', 'player_courses.happ', 'expected-courses-dna-hash.json'].filter((f) => PINS.files[f]);
-export const requireResults = (dir) => RESULTS_FILES.forEach((f) => requireFile(path.join(dir, f), PINS.files[f].sha256, PINS.files[f].size));
-
-/** The inputs a Windows build takes from windows-inputs/, verified. */
+/** windows-inputs/ is complete, unchanged, from the pinned release, and on this tree's DNA hashes. */
 export function requireInputs(dir = INPUTS_DIR) {
-  requireFile(path.join(dir, 'turbo_kart.webhapp'), PINS.files['turbo_kart.webhapp'].sha256, PINS.files['turbo_kart.webhapp'].size);
-  requireFile(path.join(dir, 'gaming_platform.happ'), PINS.files['gaming_platform.happ'].sha256, PINS.files['gaming_platform.happ'].size);
+  const pins = inputs();
+  if (pins.source_release.deb_sha256 !== RELEASE.source_release.deb_sha256) throw new Error(`windows-inputs/ comes from ${pins.source_release.version}, windows-release-inputs.json pins ${RELEASE.source_release.version}: run prepare-windows-inputs.mjs again`);
+  for (const [f, { sha256: want, size }] of Object.entries(RELEASE.files)) requireFile(path.join(dir, f), want, size);
   requireDnaHashes(path.join(dir, 'expected-dna-hashes.json'));
-  requireResults(dir);
-  for (const f of ['three.js-LICENSE.txt', 'CAL-1.0.txt', 'RUST-CRATES.txt']) requireFile(path.join(dir, 'licenses', f), PINS.licences[f]);
+  requireDnaHashes(path.join(APP_DIR, 'expected-dna-hashes.json'));
+  requireDnaHashes(path.join(APP_DIR, 'expected-results-dna-hash.json'), JSON.parse(fs.readFileSync(path.join(dir, 'expected-results-dna-hash.json'), 'utf-8')));
+  requireUi(path.join(dir, 'ui'));
+  for (const f of LICENCE_INPUTS) requireFile(path.join(dir, 'licenses', f), pins.licences[f]);
 }
 
 export function step(tag, msg) {

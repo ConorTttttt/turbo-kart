@@ -8,6 +8,7 @@ import { EventEmitter } from 'events';
 import crypto from 'crypto';
 import fs from 'fs';
 import net from 'net';
+import os from 'os';
 import { Duplex } from 'stream';
 import { BinaryDecoder, body, frame, MAX_PENDING, MAX_BODY } from './binary';
 import path from 'path';
@@ -50,13 +51,11 @@ export interface SidecarHostOptions {
   /**
    * The local channel to the sidecar. `unix` (default except on Windows): a
    * Unix socket in a private 0700 directory, removed after one connection.
-   * `pipe` (default on Windows, E7.WINDOWS.1): a named pipe with a fresh
-   * random name; the first connection that proves the session key is used,
-   * any other is closed (see `acceptProven`).
+   * `stdio` (default on Windows): the child's own stdin and stdout, private
+   * pipes connected before the child exists; nothing listens, so nobody else
+   * can connect (E7-WINDOWS-1-PIPE-SECURITY.md, option B).
    */
-  channel?: 'unix' | 'pipe';
-  /** Where pipe names live (tests only: a directory on a non-Windows host). */
-  pipeNamespace?: string;
+  channel?: 'unix' | 'stdio';
 }
 
 type State = 'idle' | 'starting' | 'ready' | 'failed' | 'stopping' | 'stopped';
@@ -98,12 +97,11 @@ export function isDepMissingCommit(e: unknown): boolean {
 }
 
 export class SidecarHost extends EventEmitter {
-  private readonly o: Required<Omit<SidecarHostOptions, 'binaryArgs' | 'log' | 'pipeNamespace'>> &
-    Pick<SidecarHostOptions, 'pipeNamespace'> &
+  private readonly o: Required<Omit<SidecarHostOptions, 'binaryArgs' | 'log'>> &
     Pick<SidecarHostOptions, 'binaryArgs' | 'log'>;
   private state: State = 'idle';
   private child?: ChildProcess;
-  private socket?: net.Socket;
+  private socket?: Duplex;
   private startup?: Promise<void>;
   private revoke?: () => Promise<void>;
   private pending = new Map<number, Pending>();
@@ -140,13 +138,14 @@ export class SidecarHost extends EventEmitter {
     super();
     this.o = {
       requestTimeoutMs: 30_000,
-      startupTimeoutMs: 90_000,
+      // Granting access waits for a conductor still busy with new cells: 20 s was too short on slower PCs.
+      startupTimeoutMs: 240_000,
       maxPending: 32,
       maxRestarts: 5,
       depMissingRetryMs: DEP_MISSING_RETRY_MS,
       statusLagRetryMs: STATUS_LAG_RETRY_MS,
       binaryEnabled: false,
-      channel: process.platform === 'win32' ? 'pipe' : 'unix',
+      channel: process.platform === 'win32' ? 'stdio' : 'unix',
       ...options,
     };
   }
@@ -315,27 +314,35 @@ export class SidecarHost extends EventEmitter {
   // ------------------------------------------------------------------ internals
 
   private async launch(): Promise<void> {
-    const usePipe = this.o.channel === 'pipe';
-    const dir = usePipe ? undefined : privateDir(this.o.runtimeDir);
-    const endpoint = dir ? path.join(dir, 'kart-net.sock') : windowsPipeName(this.o.pipeNamespace);
-    const server = net.createServer();
+    const stdio = this.o.channel === 'stdio';
+    const dir = stdio ? undefined : privateDir(this.o.runtimeDir);
+    const endpoint = dir ? path.join(dir, 'kart-net.sock') : 'stdio';
+    const server = dir ? net.createServer() : undefined;
     const cleanupEndpoint = () => {
-      server.close();
+      server?.close();
       if (dir) fs.rmSync(dir, { recursive: true, force: true });
     };
     try {
-      await new Promise<void>((resolve, reject) => {
-        server.once('error', reject);
-        server.listen(endpoint, () => resolve());
-      });
-      if (!usePipe) fs.chmodSync(endpoint, 0o600);
+      if (server) {
+        await new Promise<void>((resolve, reject) => {
+          server.once('error', reject);
+          server.listen(endpoint, () => resolve());
+        });
+        fs.chmodSync(endpoint, 0o600);
+      }
       const key = crypto.randomBytes(32);
 
       const child = spawn(this.o.binary, [...(this.o.binaryArgs ?? []), '--endpoint', endpoint], {
         env: {},
-        stdio: this.o.binaryEnabled ? ['pipe', 'ignore', 'pipe', 'pipe'] : ['pipe', 'ignore', 'pipe'],
+        // fd 1 is the control channel (stdio) or unused; fd 3 is the realtime channel.
+        // Windows: the sidecar opens fd 3 for overlapped I/O.
+        stdio: ['pipe', stdio ? 'pipe' : 'ignore', 'pipe', ...(this.o.binaryEnabled ? [process.platform === 'win32' ? 'overlapped' as const : 'pipe' as const] : [])],
       });
       this.child = child;
+      // Race messages must not wait for the game's drawing on a busy PC (no right needed on Windows).
+      if (process.platform === 'win32' && child.pid) {
+        try { os.setPriority(child.pid, os.constants.priority.PRIORITY_ABOVE_NORMAL); } catch { /* normal priority still works */ }
+      }
       if (this.o.binaryEnabled) {
         const pipe=child.stdio[3] as Duplex;
         this.binary=pipe;
@@ -355,7 +362,9 @@ export class SidecarHost extends EventEmitter {
         pipe.on('error',()=>undefined);
         pipe.once('close',()=> { if(this.binary===pipe) {this.binary=undefined;this.binaryPending.clear();this.emit('binary-closed');} });
       }
-      child.stdin!.end(`${key.toString('hex')}\n`);
+      child.stdin!.on('error', () => undefined); // EPIPE after a failed spawn; 'exit'/'error' report it
+      child.stdin!.write(`${key.toString('hex')}\n`);
+      if (!stdio) child.stdin!.end();
       child.stderr!.setEncoding('utf-8');
       child.stderr!.on('data', (d: string) => d.split('\n').filter(Boolean).forEach((l) => this.log(l)));
       const exited = new Promise<never>((_, reject) => {
@@ -368,9 +377,9 @@ export class SidecarHost extends EventEmitter {
 
       const deadline = timeout(this.o.startupTimeoutMs, 'sidecar startup');
       const socket = await Promise.race([
-        usePipe
-          ? acceptProven(server, key, Math.min(PIPE_HELLO_MS, this.o.startupTimeoutMs), (l) => this.log(l))
-          : new Promise<net.Socket>((resolve) => server.once('connection', resolve)),
+        server
+          ? new Promise<Duplex>((resolve) => server.once('connection', resolve))
+          : Duplex.from({ readable: child.stdout!, writable: child.stdin! }),
         exited,
         deadline,
       ]);
@@ -395,8 +404,6 @@ export class SidecarHost extends EventEmitter {
         }
       });
       socket.on('error', () => undefined);
-      // `acceptProven` hands over a paused socket with the hello put back.
-      socket.resume();
       const next = async (): Promise<Record<string, unknown>> => {
         while (inbox.length === 0) {
           await Promise.race([new Promise<void>((r) => (wake = r)), exited, deadline]);
@@ -560,91 +567,6 @@ export class SidecarHost extends EventEmitter {
       this.log(`revoking the sidecar's capability failed: ${describe(e)}`);
     }
   }
-}
-
-/** How long one pipe connection may take to send its hello (E7.WINDOWS.1). */
-export const PIPE_HELLO_MS = 5_000;
-/** Connections a pipe accepts before giving up on a start (squatters included). */
-export const MAX_PIPE_CANDIDATES = 8;
-/** A hello is small; anything larger is refused before it is buffered. */
-const MAX_HELLO_BYTES = 1024;
-
-/**
- * `\\.\pipe\turbo-kart-<128-bit random hex>`: fresh per start, never reused,
- * the only shape the sidecar opens (`transport::is_pipe_name`).
- *
- * Node creates the pipe (libuv `CreateNamedPipeW`) with
- * `FILE_FLAG_FIRST_PIPE_INSTANCE`, so a name someone else already holds makes
- * `listen` fail instead of being shared, but with the default security
- * descriptor (write access: this user, SYSTEM, Administrators; read access:
- * everyone) and without `PIPE_REJECT_REMOTE_CLIENTS`. Node cannot narrow it.
- * Nothing secret is sent before a connection proves the session key, and a
- * connection that cannot write cannot prove it (see `acceptProven`).
- */
-export function windowsPipeName(namespace = '\\\\.\\pipe\\'): string {
-  return `${namespace}turbo-kart-${crypto.randomBytes(16).toString('hex')}`;
-}
-
-/**
- * The first pipe connection whose hello carries the session key (pipe channel
- * only). Each connection gets `helloMs` to send it; one that sends anything
- * else, too much, or nothing in time is closed and does not consume the
- * start. Connections arriving after the proven one are closed. At most
- * `MAX_PIPE_CANDIDATES` are tried. The proven socket is returned paused with
- * its bytes put back, so the normal hello check reads them again.
- */
-function acceptProven(server: net.Server, key: Buffer, helloMs: number, log: (l: string) => void): Promise<net.Socket> {
-  return new Promise((resolve, reject) => {
-    let candidates = 0;
-    let chosen: net.Socket | undefined;
-    const pending = new Set<net.Socket>();
-    server.on('connection', (s: net.Socket) => {
-      s.on('error', () => undefined);
-      if (chosen) return void s.destroy();
-      if (++candidates > MAX_PIPE_CANDIDATES) {
-        s.destroy();
-        return reject(new Error(`more than ${MAX_PIPE_CANDIDATES} pipe connections without the session key`));
-      }
-      pending.add(s);
-      let buf = Buffer.alloc(0);
-      const refuse = (why: string) => {
-        clearTimeout(timer);
-        s.off('data', onData);
-        pending.delete(s);
-        s.destroy();
-        log(`refused a pipe connection (${why})`);
-      };
-      const timer = setTimeout(() => refuse('no hello in time'), helloMs);
-      const onData = (chunk: Buffer) => {
-        buf = Buffer.concat([buf, chunk]);
-        if (buf.length < 4) return;
-        const len = buf.readUInt32BE(0);
-        if (len > MAX_HELLO_BYTES) return refuse('oversized hello');
-        if (buf.length < 4 + len) return;
-        let hello: { type?: unknown; session_key?: unknown } | null;
-        try {
-          hello = JSON.parse(buf.subarray(4, 4 + len).toString('utf-8'));
-        } catch {
-          return refuse('malformed hello');
-        }
-        const hex = typeof hello?.session_key === 'string' && /^[0-9a-fA-F]{64}$/.test(hello.session_key) ? hello.session_key : '';
-        const theirs = Buffer.from(hex, 'hex');
-        if (hello?.type !== 'hello' || theirs.length !== key.length || !crypto.timingSafeEqual(theirs, key)) {
-          return refuse('session key not proven');
-        }
-        clearTimeout(timer);
-        s.off('data', onData);
-        pending.delete(s);
-        chosen = s;
-        for (const other of pending) other.destroy();
-        pending.clear();
-        s.pause();
-        s.unshift(buf);
-        resolve(s);
-      };
-      s.on('data', onData);
-    });
-  });
 }
 
 /** A fresh 0700 directory for one run's socket (random name, not shared). */

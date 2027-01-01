@@ -22,7 +22,7 @@ pub const MAX_IN_FLIGHT: usize = 16;
 /// The sidecar's own bound on one command (main's is longer).
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(25);
 /// From connecting to receiving `provision`.
-pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(75);
+pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(300);
 /// Most lobbies one `lobby_list` asks for (the DNA bounds it again).
 pub const MAX_LIST_LIMIT: u32 = 50;
 /// The websocket `Origin` the dedicated app interfaces allow.

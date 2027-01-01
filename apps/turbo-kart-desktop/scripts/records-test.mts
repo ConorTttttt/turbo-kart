@@ -232,7 +232,6 @@ async function main() {
   await Promise.all([a, b, c].map((p) => p.call('session_stop')));
   await playerCourses(a, b, c);
 }
-type Player = Awaited<ReturnType<typeof player>>;
 /** Laps to race against: driven alone, with no lobby and no session. */
 async function ghosts(a: Player, b: Player, c: Player) {
   const line = (lapMs: number, radius = 150) => {

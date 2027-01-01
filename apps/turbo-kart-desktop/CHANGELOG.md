@@ -28,6 +28,9 @@
   `expected-courses-dna-hash.json` it writes.
 - A race on a player's course is signed by the players like any other, but is not saved as a
   result: laps there would count for the built-in course that stands in for it.
+- Windows: a test app (unsigned installer, built by the `windows app` workflow) that races
+  Linux players on the same network. Its control channel to the networking helper is the
+  helper's own stdin/stdout, so nothing listens that another program could open.
 
 ### Changed
 - The public player directory no longer stores IP addresses: a player's record names only the game
@@ -35,6 +38,10 @@
   address. No DNA change: older versions race with this one, but keep publishing their own. Records
   published earlier cannot be removed. Online play now needs the game relay to be reachable.
   `--lan` has no relay and still publishes addresses.
+
+### Fixed
+- Online play could stay off after a slow first start: the app asks for its Holochain access
+  grants at once, waits longer and tries again.
 
 ## 0.5.1 (test version) — 2027-01-01
 

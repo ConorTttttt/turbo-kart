@@ -8,13 +8,13 @@
 //
 // Installs nothing and changes no system setting: missing tools are reported
 // with what to install. Writes only inside this directory (resources/, out/,
-// dist/, build/, pouch/, electron-builder.yml) and target/ in the workspace.
+// dist/, build/, electron-builder.yml) and target/ in the workspace.
 // Report: dist/E7W1-BUILD-REPORT.json, archived with the installer's checksum
 // in a new test-results/windows-build/<time>-<id>/ (never overwritten). See E7-WINDOWS-1.md.
 import fs from 'fs';
 import path from 'path';
 import { execFileSync, spawnSync } from 'child_process';
-import { APP_DIR, INPUTS_DIR, PINS, RESULTS_FILES, requireFile, requireInputs, requireUi, sha256File, step } from './windows-common.mjs';
+import { APP_DIR, INPUTS_DIR, LICENCE_INPUTS, RELEASE, inputs, requireFile, requireInputs, requireUi, sha256File, step } from './windows-common.mjs';
 import { documentsFor, manifestFor, npmDocument, npmPackages, overviewText } from './licenses.mjs';
 import { BINARIES, verifyAppDir } from './windows-verify.mjs';
 import { evidenceDir } from './evidence.mjs';
@@ -31,16 +31,6 @@ const probe = (cmd, args) => {
   const r = spawnSync(cmd, args, { encoding: 'utf-8', windowsHide: true });
   return r.status === 0 ? (r.stdout || '').trim() : null;
 };
-
-// E7.WINDOWS.1 follow-up (owner, 2026-10-13): no Windows installer is built
-// until the pipe-security design (D12) is approved and implemented. The
-// named-pipe channel in this tree uses Node's default pipe security
-// descriptor; see E7-WINDOWS-1-PIPE-SECURITY.md. `--preflight` still works.
-const D12_PIPE_SECURITY_IMPLEMENTED = false;
-if (!D12_PIPE_SECURITY_IMPLEMENTED && !process.argv.includes('--preflight')) {
-  console.error('[build-win] stopped: the Windows installer is on hold until the D12 pipe-security design is approved (E7-WINDOWS-1-PIPE-SECURITY.md).');
-  process.exit(1);
-}
 
 // ------------------------------------------------------------------ preflight
 function preflight() {
@@ -83,17 +73,14 @@ if (process.argv.includes('--preflight')) {
 }
 
 // --------------------------------------------------------------- 1. inputs (D2)
-step(tag, 'verifying windows-inputs/ against windows-release-inputs.json');
+step(tag, `verifying windows-inputs/ (from Linux release ${RELEASE.source_release.version})`);
 requireInputs();
+const PINS = inputs();
 for (const stale of ['ui', 'licenses', 'bins']) fs.rmSync(path.join(RES, stale), { recursive: true, force: true });
-for (const f of ['kangaroo.happ', 'gaming_platform.happ', 'expected-dna-hashes.json', 'race_results.happ', 'expected-results-dna-hash.json', 'player_courses.happ', 'expected-courses-dna-hash.json']) fs.rmSync(path.join(RES, f), { force: true });
-const pouch = path.join(APP_DIR, 'pouch');
-for (const f of fs.readdirSync(pouch)) if (f.endsWith('.webhapp')) fs.rmSync(path.join(pouch, f));
-fs.copyFileSync(path.join(INPUTS_DIR, 'turbo_kart.webhapp'), path.join(pouch, 'turbo_kart.webhapp'));
+for (const f of Object.keys(PINS.files)) fs.rmSync(path.join(RES, f), { force: true });
 fs.mkdirSync(RES, { recursive: true });
-fs.copyFileSync(path.join(INPUTS_DIR, 'gaming_platform.happ'), path.join(RES, 'gaming_platform.happ'));
-fs.copyFileSync(path.join(INPUTS_DIR, 'expected-dna-hashes.json'), path.join(RES, 'expected-dna-hashes.json'));
-for (const f of RESULTS_FILES) fs.copyFileSync(path.join(INPUTS_DIR, f), path.join(RES, f));
+for (const f of Object.keys(PINS.files)) fs.copyFileSync(path.join(INPUTS_DIR, f), path.join(RES, f));
+fs.cpSync(path.join(INPUTS_DIR, 'ui'), path.join(RES, 'ui'), { recursive: true });
 
 // ------------------------------------------------------------------ 2. configs
 step(tag, 'write:configs');
@@ -103,7 +90,7 @@ node('scripts/write-configs.js');
 step(tag, 'fetching holochain and lair-keystore 0.7.0 for x86_64-pc-windows-msvc (sha256-pinned)');
 node('scripts/fetch-binaries.js');
 const bins = path.join(RES, 'bins');
-const nb = PINS.native_binaries;
+const nb = RELEASE.native_binaries;
 const holochainSha = requireFile(path.join(bins, BINARIES.holochain), nb['holochain-x86_64-pc-windows-msvc.exe'].sha256, nb['holochain-x86_64-pc-windows-msvc.exe'].size, 'holochain');
 const lairSha = requireFile(path.join(bins, BINARIES.lair), nb['lair-keystore-x86_64-pc-windows-msvc.exe'].sha256, nb['lair-keystore-x86_64-pc-windows-msvc.exe'].size, 'lair-keystore');
 
@@ -113,11 +100,7 @@ node('scripts/build-sidecar.mjs', [], { OPENSSL_SRC_PERL: pre.perl });
 const sidecarSha = sha256File(path.join(bins, BINARIES.sidecar));
 
 // --------------------------------------------------------- 5. hApp + game UI
-step(tag, 'pouch:unpack (the verified webhapp → resources/ui, resources/kangaroo.happ)');
-node('scripts/unpack-pouch.js');
-requireFile(path.join(RES, 'kangaroo.happ'), PINS.files['kangaroo.happ'].sha256, PINS.files['kangaroo.happ'].size);
-const uiDigest = requireUi(path.join(RES, 'ui'));
-step(tag, `game UI digest ${uiDigest} (pinned)`);
+step(tag, `game UI digest ${requireUi(path.join(RES, 'ui'))}, as in the Linux release`);
 
 // ---------------------------------------------------------------- 6. licences
 step(tag, 'licences for the Windows package');
@@ -130,7 +113,7 @@ const put = (rel, bytes) => {
 };
 put('LICENSE', fs.readFileSync(path.join(RES, 'ui', 'LICENSE')));
 put('NOTICE', fs.readFileSync(path.join(RES, 'ui', 'NOTICE')));
-for (const f of ['three.js-LICENSE.txt', 'CAL-1.0.txt', 'RUST-CRATES.txt']) put(`licenses/${f}`, fs.readFileSync(path.join(INPUTS_DIR, 'licenses', f)));
+for (const f of LICENCE_INPUTS) put(`licenses/${f}`, fs.readFileSync(path.join(INPUTS_DIR, 'licenses', f)));
 const electronVersion = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'node_modules', 'electron', 'package.json'), 'utf-8')).version;
 const threeVersion = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'vendor-three.json'), 'utf-8')).version;
 put('licenses/electron-LICENSE.txt', fs.readFileSync(path.join(APP_DIR, 'node_modules', 'electron', 'dist', 'LICENSE')));
@@ -167,7 +150,7 @@ const report = {
   app_version: version,
   installer: { file: installers[0], sha256: sha256File(installer), size: fs.statSync(installer).size },
   toolchain: pre.found,
-  inputs: { pins: 'windows-release-inputs.json', source_release: PINS.source_release, webhapp_sha256: PINS.files['turbo_kart.webhapp'].sha256 },
+  inputs: PINS,
   native: { holochain_sha256: holochainSha, lair_sha256: lairSha, sidecar_sha256: sidecarSha },
   package: verified,
 };

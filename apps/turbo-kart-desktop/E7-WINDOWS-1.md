@@ -3,6 +3,15 @@
 Turbo Kart Rally 0.1.2, Windows 11 x86_64. Based on the audit
 [`E7-CROSS-PLATFORM-AUDIT.md`](E7-CROSS-PLATFORM-AUDIT.md).
 
+> **Status 2027-01-01: built, installed and raced on GitHub's Windows machines**
+> (Server 2022 and 2025, `.github/workflows/windows-app.yml`). D12 option B is in
+> place: the control channel is the helper's stdin/stdout, not the named pipe §2
+> describes, and the proof of concept passed there (`win-ipc-poc.yml`, including a
+> second Windows account). Game files now come from `release-happs/` and a published
+> .deb; see `scripts/prepare-windows-inputs.mjs`. Not done yet: a physical PC with a
+> graphics card, code signing (D13 and the VC++ runtime are still open).
+> The notes below are the original prototype's.
+>
 > **Follow-up 2026-10-13:** the named-pipe channel below does not meet the
 > owner's D12 requirements (Node creates it with the default security
 > descriptor). `yarn build:win` is on hold until the design in
