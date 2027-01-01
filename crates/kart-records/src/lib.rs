@@ -5,6 +5,7 @@
 //! Never move these into `crates/turbo-kart`: the integrity zome compiles that
 //! crate, so an edit there can change the DNA hash and split the network.
 
+use holochain_moq_race_sheet::RaceSheet;
 use serde::{Deserialize, Serialize};
 
 /// Most rows one lap board returns.
@@ -58,6 +59,8 @@ pub struct DriverResultsInput {
 pub struct DriverResult {
     pub result_id: String,
     pub race_id: String,
+    /// The race's lobby, which its signed sheets hang off (`RaceSignatures`).
+    pub lobby: String,
     pub at_ms: i64,
     pub track_id: String,
     pub class: String,
@@ -70,4 +73,23 @@ pub struct DriverResult {
     pub best_lap_ms: Option<u32>,
     /// The other players in the race (agent keys, base64).
     pub rivals: Vec<String>,
+}
+
+/// Most races one `get_race_signatures` may ask about, and most sheets it
+/// returns for each: together they fit the desktop app's 64 KiB messages.
+pub const MAX_SIGNATURE_RACES: usize = 10;
+pub const MAX_SIGNED_SHEETS: usize = 3;
+
+/// A finishing order and the players who signed it, in the order they did.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SignedSheet {
+    pub sheet: RaceSheet,
+    pub signed_by: Vec<String>,
+}
+
+/// What the players of one race signed. More than one sheet: they disagree.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RaceSignatures {
+    pub lobby: String,
+    pub sheets: Vec<SignedSheet>,
 }

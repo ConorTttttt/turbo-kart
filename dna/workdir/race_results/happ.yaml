@@ -1,0 +1,18 @@
+# The signed-results hApp: only the race_results DNA. A third app beside
+# gaming_platform and turbo_kart, installed under the same agent key.
+---
+manifest_version: "0"
+name: race_results
+description: Turbo Kart Rally finishing orders, signed by the players who raced
+roles:
+  - name: race_results
+    provisioning:
+      strategy: create
+      deferred: false
+    dna:
+      path: ./race_results.dna
+      modifiers:
+        network_seed: ~
+        properties: ~
+      installed_hash: ~
+      clone_limit: 0

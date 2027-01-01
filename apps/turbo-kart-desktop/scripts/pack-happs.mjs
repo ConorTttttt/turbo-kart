@@ -11,7 +11,8 @@
 //    (game-modules.mjs), and packs turbo_kart.webhapp;
 // 5. writes pouch/turbo_kart.webhapp (Kangaroo unpacks it into resources/ui and
 //    resources/kangaroo.happ), resources/gaming_platform.happ and
-//    resources/expected-dna-hashes.json (checked again after install).
+//    resources/expected-dna-hashes.json (checked again after install), and the
+//    signed-results hApp and its hash (race_results.happ, expected-results-dna-hash.json).
 //
 // Needs cargo with the wasm32-unknown-unknown target and the `hc` CLI 0.7.
 // TURBO_KART_GAME_DIR overrides the game location (default ../../../turbo-kart-rally-main).
@@ -51,6 +52,11 @@ const HAPPS = [
 const GAME_FILES = ['index.html', 'src', 'LICENSE', 'NOTICE'];
 const OPTIONAL_GAME_FILES = ['assets'];
 
+// The signed-results network, a third hApp beside them (dna/race_results). Optional to
+// the app, so its hash has its own file and never stops the game's two.
+const RESULTS = { dir: 'race_results', role: 'race_results', happ: 'race_results.happ' };
+const RESULTS_HASH = path.join(APP_DIR, 'expected-results-dna-hash.json');
+
 const run = (cmd, args, opts = {}) =>
   execFileSync(cmd, args, { stdio: ['ignore', 'pipe', 'inherit'], encoding: 'utf-8', ...opts }).trim();
 
@@ -72,24 +78,38 @@ step(`building zomes in ${DNA_DIR}`);
 fs.rmSync(OUT, { recursive: true, force: true });
 fs.mkdirSync(OUT, { recursive: true });
 
-const hashes = {};
-for (const h of HAPPS) {
+/** Packs one DNA and its hApp into OUT; returns the DNA hash. `check` may refuse the hash first. */
+function pack(h, check) {
   const work = path.join(OUT, h.dir);
   fs.mkdirSync(work);
   const dnaName = `${h.dir}.dna`;
   const dnaPath = path.join(work, dnaName);
   run('hc', ['dna', 'pack', path.join(DNA_DIR, 'workdir', h.dir), '-o', dnaPath]);
   const hash = run('hc', ['dna', 'hash', dnaPath]).split(/\s+/).pop();
-  hashes[h.role] = hash;
-  if (hash !== EXPECTED[h.role]) {
-    throw new Error(
-      `DNA hash for ${h.role} is ${hash}, expected ${EXPECTED[h.role]}. ` +
-        'The integrity code changed (a new network): update expected-dna-hashes.json only deliberately.'
-    );
-  }
-  step(`${h.role}: ${hash} (matches expected)`);
+  check(hash);
   fs.copyFileSync(path.join(DNA_DIR, 'workdir', h.dir, 'happ.yaml'), path.join(work, 'happ.yaml'));
   run('hc', ['app', 'pack', work, '-o', path.join(OUT, h.happ)]);
+  return hash;
+}
+const mustMatch = (role, expected, file) => (hash) => {
+  if (hash !== expected) {
+    throw new Error(
+      `DNA hash for ${role} is ${hash}, expected ${expected}. ` +
+        `The integrity code changed (a new network): update ${file} only deliberately.`
+    );
+  }
+  step(`${role}: ${hash} (matches expected)`);
+};
+const hashes = {};
+for (const h of HAPPS) hashes[h.role] = pack(h, mustMatch(h.role, EXPECTED[h.role], 'expected-dna-hashes.json'));
+if (fs.existsSync(RESULTS_HASH)) {
+  pack(RESULTS, mustMatch(RESULTS.role, JSON.parse(fs.readFileSync(RESULTS_HASH, 'utf-8'))[RESULTS.role], path.basename(RESULTS_HASH)));
+} else {
+  // The first build founds this network (the wasm embeds the build machine's paths, so the
+  // release machine must be the one that does). From then on the committed hash is checked.
+  const hash = pack(RESULTS, () => {});
+  fs.writeFileSync(RESULTS_HASH, JSON.stringify({ [RESULTS.role]: hash }, undefined, 2) + '\n');
+  step(`${RESULTS.role}: ${hash} (NEW network: commit ${path.basename(RESULTS_HASH)})`);
 }
 if (Object.keys(EXPECTED).some((role) => !(role in hashes))) {
   throw new Error('expected-dna-hashes.json names a role that is not packed.');
@@ -199,6 +219,8 @@ fs.copyFileSync(webhapp, path.join(pouch, 'turbo_kart.webhapp'));
 const resources = path.join(APP_DIR, 'resources');
 fs.mkdirSync(resources, { recursive: true });
 fs.copyFileSync(path.join(OUT, 'gaming_platform.happ'), path.join(resources, 'gaming_platform.happ'));
+fs.copyFileSync(path.join(OUT, RESULTS.happ), path.join(resources, RESULTS.happ));
+fs.copyFileSync(RESULTS_HASH, path.join(resources, path.basename(RESULTS_HASH)));
 fs.writeFileSync(
   path.join(resources, 'expected-dna-hashes.json'),
   JSON.stringify(EXPECTED, undefined, 2) + '\n'

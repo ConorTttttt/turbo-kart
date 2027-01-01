@@ -1,5 +1,5 @@
 // Game window preload (WP10 E3): `window.kartNet`, the game's only door to
-// the network control plane. Nineteen controls, a fixed binary-channel opener,
+// the network control plane. Twenty-one controls, a fixed binary-channel opener,
 // and one event subscription;
 // no Node, filesystem, shell, generic IPC, Holochain token or zome call.
 // Arguments are checked again in main (src/main/kartNet/validate.ts).
@@ -61,7 +61,8 @@ contextBridge.exposeInMainWorld(
     playerNames: (agents: string[]) => call('kart-net:player-names', agents),
     /**
      * Save this player's result of the online race that just ended; asking again is safe.
-     * bestLapMs: integer or null -> { result_id }
+     * bestLapMs: integer or null -> { result_id, lobby_id, signed }; `signed`: whether
+     * this player also signed the finishing order (null: nothing to sign it with)
      */
     resultSave: (bestLapMs: number | null) => call('kart-net:result-save', bestLapMs),
     /** -> { validators }: other players' computers that have checked a saved result */
@@ -70,6 +71,8 @@ contextBridge.exposeInMainWorld(
     lapBoard: (request: unknown) => call('kart-net:lap-board', request),
     /** { player, limit } -> { results: DriverResult[] }: a driver's latest saved results, newest first */
     driverResults: (request: unknown) => call('kart-net:driver-results', request),
+    /** lobby ids (at most 10) -> { races: RaceSignatures[] }: finishing orders and who signed them */
+    raceSignatures: (lobbyIds: string[]) => call('kart-net:race-signatures', lobbyIds),
     openTestChannel: () => { ipcRenderer.send('kart-net:binary-open'); },
     raceStart: (lobbyId: string) => call('kart-net:race-start', lobbyId),
     raceGet: (lobbyId: string) => call('kart-net:race-get', lobbyId),

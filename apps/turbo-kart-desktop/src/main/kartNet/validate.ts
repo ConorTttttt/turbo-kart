@@ -13,6 +13,8 @@ const MAX_CLASS_LEN = 8;
 const MAX_CHARACTER_ID_LEN = 16;
 const MAX_INVITE_CODE_LEN = 64;
 const MAX_LAP_MS = 600_000;
+// crates/kart-records
+const MAX_SIGNATURE_RACES = 10;
 const MAX_RELAY_URLS = 4;
 const MAX_RELAY_URL_LEN = 256;
 // dna/gaming_directory/coordinator/src/lib.rs
@@ -125,6 +127,11 @@ export function validate(command: CommandName, input: unknown[]): Validated {
         return bad(`limit must be an integer 1..${MAX_LIST_LIMIT}`);
       }
       return { ok: true, args: { player, limit: o.limit } };
+    }
+    case 'race_signatures': {
+      if (!Array.isArray(a) || a.length > MAX_SIGNATURE_RACES) return bad(`expected at most ${MAX_SIGNATURE_RACES} lobby ids`);
+      const ids = a.map(lobbyId);
+      return ids.some(isErr) ? bad('lobby ids must be 1..64 characters of [A-Za-z0-9_-]') : { ok: true, args: { lobbies: ids } };
     }
     case 'player_name_set': {
       const name = str(a, 'name', MAX_PLAYER_NAME_BYTES, 0);

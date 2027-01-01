@@ -60,11 +60,16 @@ export function requireDnaHashes(file) {
   if (Object.keys(got).length !== Object.keys(PINS.dna_hashes).length) throw new Error(`${file}: unexpected roles ${Object.keys(got)}`);
 }
 
+/** The signed-results network's files: shipped only once a release pins them (the app runs without). */
+export const RESULTS_FILES = ['race_results.happ', 'expected-results-dna-hash.json'].filter((f) => PINS.files[f]);
+export const requireResults = (dir) => RESULTS_FILES.forEach((f) => requireFile(path.join(dir, f), PINS.files[f].sha256, PINS.files[f].size));
+
 /** The inputs a Windows build takes from windows-inputs/, verified. */
 export function requireInputs(dir = INPUTS_DIR) {
   requireFile(path.join(dir, 'turbo_kart.webhapp'), PINS.files['turbo_kart.webhapp'].sha256, PINS.files['turbo_kart.webhapp'].size);
   requireFile(path.join(dir, 'gaming_platform.happ'), PINS.files['gaming_platform.happ'].sha256, PINS.files['gaming_platform.happ'].size);
   requireDnaHashes(path.join(dir, 'expected-dna-hashes.json'));
+  requireResults(dir);
   for (const f of ['three.js-LICENSE.txt', 'CAL-1.0.txt', 'RUST-CRATES.txt']) requireFile(path.join(dir, 'licenses', f), PINS.licences[f]);
 }
 

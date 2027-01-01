@@ -1821,6 +1821,7 @@ dependencies = [
 name = "holochain-moq-kart-records"
 version = "0.1.0"
 dependencies = [
+ "holochain-moq-race-sheet",
  "serde",
 ]
 
@@ -1901,6 +1902,13 @@ dependencies = [
  "serde",
  "serde_json",
  "uuid 1.26.1",
+]
+
+[[package]]
+name = "holochain-moq-race-sheet"
+version = "0.1.0"
+dependencies = [
+ "serde",
 ]
 
 [[package]]
@@ -6220,6 +6228,7 @@ dependencies = [
  "holochain-moq-mesh-iroh",
  "holochain-moq-node",
  "holochain-moq-protocol",
+ "holochain-moq-race-sheet",
  "holochain-moq-turbo-kart",
  "holochain-moq-turbo-kart-client",
  "holochain_client",
