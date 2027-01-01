@@ -8,6 +8,8 @@ use crate::slot::NetSlot;
 pub const HEADER: usize = 56;
 pub const MAX_BODY: usize = HEADER + holochain_moq_mesh::RELIABLE_MAX_PAYLOAD;
 pub const OUTPUT_QUEUE: usize = 64;
+/// The host's own small `Latest` state (a cup's rounds and results).
+pub const HOST_LANE: u8 = 3;
 /// E6.3: the player's own WP3 kart state (`Latest` track `state`).
 pub const KART_LANE: u8 = 4;
 /// E6.4: host-owned AI kart state; `member` on a send is the AI slot (Rust checks the sender is the host).

@@ -12,7 +12,7 @@ use anyhow::{ensure, Result};
 use bytes::Bytes;
 use holochain_moq_clock::LocalClock;
 use holochain_moq_host::*;
-use holochain_moq_mesh::{MeshConfig, MeshSession, PeerBinding, RaceId};
+use holochain_moq_mesh::{DeliveryMode, MeshConfig, MeshSession, PeerBinding, RaceId, TrackName};
 use holochain_moq_mesh_iroh::{IrohConfig, IrohMeshTransport, Reach};
 
 type Mesh = MeshSession<IrohMeshTransport>;
@@ -39,6 +39,7 @@ fn fast() -> HostConfig {
         failure_timeout: Duration::from_secs(1),
         succession_timeout: Duration::from_secs(3),
         join_timeout: Duration::from_secs(3),
+        isolated_timeout: None,
     }
 }
 
@@ -1000,5 +1001,42 @@ async fn host_layer_overhead_8() -> Result<()> {
         without * 100.0,
         cfg!(debug_assertions)
     );
+    Ok(())
+}
+
+/// A peer that hears from nobody holds its claim; one that hears the others does not.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_peer_that_hears_from_nobody_waits_before_claiming() -> Result<()> {
+    let cfg = HostConfig { isolated_timeout: Some(Duration::from_secs(3)), ..fast() };
+    for talking in [false, true] {
+        let r = race(3, false, 0, &[0], cfg).await?;
+        let mut tasks = Vec::new();
+        if talking {
+            for n in &r.nodes {
+                let mesh = n.mesh.clone().unwrap();
+                let mut p = mesh.publish(TrackName::new("state")?, DeliveryMode::Latest)?;
+                for o in r.nodes.iter().filter(|o| o.agent != n.agent) {
+                    let mut s = mesh.subscribe(&o.agent, TrackName::new("state")?, DeliveryMode::Latest)?;
+                    tasks.push(tokio::spawn(async move { while let Ok(Some(_)) = s.recv().await {} }));
+                }
+                tasks.push(tokio::spawn(async move {
+                    while p.send(vec![1]).is_ok() {
+                        tokio::time::sleep(Duration::from_millis(20)).await;
+                    }
+                }));
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+        let t = Instant::now();
+        r.nodes[0].host.as_ref().unwrap().pause_heartbeats(true);
+        let b = r.nodes[1].host.as_ref().unwrap();
+        while !b.is_host() {
+            ensure!(t.elapsed() < Duration::from_secs(8), "nobody took over (talking {talking})");
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let took = t.elapsed();
+        ensure!(if talking { took < Duration::from_secs(2) } else { took > Duration::from_millis(2500) }, "talking {talking}: {took:?}");
+        for t in tasks { t.abort(); }
+    }
     Ok(())
 }

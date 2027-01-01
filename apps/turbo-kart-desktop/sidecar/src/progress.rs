@@ -37,12 +37,19 @@ pub const BINDING_LEN: usize = 32;
 /// Progress is laps × this (fixed point).
 pub const Q: u32 = 65536;
 pub const CHECKPOINTS: u8 = 8;
-/// Keep at most this many reliable events per race (8 racers × (5 laps + finish) + status changes).
-pub const MAX_EVENTS: u32 = 128;
+/// Keep at most this many reliable events per race (8 racers × (5 laps + finish) + status changes, twice,
+/// plus [`HANDOVER_EVENT_GAP`] for each of the at most seven changes of host).
+pub const MAX_EVENTS: u32 = 256;
+/// A new host numbers its events this far on from the last one it has, past any
+/// that the previous host sent only to others.
+pub const HANDOVER_EVENT_GAP: u32 = 16;
 
 pub mod race_status { pub const SCHEDULED: u8 = 0; pub const RUNNING: u8 = 1; pub const FINISHING: u8 = 2; pub const COMPLETED: u8 = 3; pub const INTERRUPTED: u8 = 4; }
 pub mod racer_state { pub const RACING: u8 = 0; pub const FINISHED: u8 = 1; pub const STALE: u8 = 2; pub const DISCONNECTED: u8 = 3; pub const DNF: u8 = 4; }
-pub mod event_kind { pub const LAP: u8 = 1; pub const FINISH: u8 = 2; pub const STATUS: u8 = 3; }
+pub mod event_kind { pub const LAP: u8 = 1; pub const FINISH: u8 = 2; pub const STATUS: u8 = 3;
+    /// Another racer runs the race from now on: `index` is its grid place, `id` the host epoch.
+    /// Made by this sidecar for its own renderer; [`super::ProgressEvent::decode`] refuses it from the mesh.
+    pub const HOST: u8 = 4; }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize)]
 pub struct Racer { pub index: u8, pub kind: u8, pub laps: u8, pub checkpoint: u8, pub place: u8, pub state: u8, pub progress: u32, pub lap_ms: u32, pub finish_ms: u32 }

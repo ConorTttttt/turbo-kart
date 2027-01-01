@@ -15,6 +15,12 @@
 //!   status derives Countdown / Running from the schedule and the clock.
 //! ```
 //!
+//! Once the schedule is agreed, the race outlives its host: WP5 elects the
+//! lowest remaining agent key and every sidecar follows it ([`RaceCtl::change_host`]).
+//! The new host's renderer takes over the AI, the progress and a cup's state; GO
+//! and the clock stay as agreed, since each peer already holds its own estimate.
+//! Without a schedule there is nothing to continue, and the race fails.
+//!
 //! Nothing here calls Holochain. A restarted peer sidecar recovers the very
 //! same `RaceStart` from the host's authenticated reliable history (a late
 //! subscriber is replayed from the first object); it never makes one up. A
@@ -29,15 +35,15 @@ use std::time::Duration;
 use holochain_moq_clock::{
     ClockResponder, ClockSampler, HostTime, LocalClock, RaceClock, SyncConfig,
 };
-use holochain_moq_host::{HostConfig, HostEvent, HostSession, HostSetup};
+use holochain_moq_host::{HostConfig, HostEpoch, HostEvent, HostSession, HostSetup};
 use holochain_moq_kart_wire::{AgentKey, Event, EventBody, GridSlot, KartState, AGENT_KEY_LEN, MAX_GRID};
-use holochain_moq_mesh::{DeliveryMode, MeshSession, TrackName};
+use holochain_moq_mesh::{DeliveryMode, MeshSession, Source, TrackName};
 use holochain_moq_mesh_iroh::IrohMeshTransport;
 use holochain_moq_turbo_kart_client::race::RaceAdmission;
 use serde::Serialize;
 use tokio::sync::{mpsc, Notify};
 
-use crate::binary::{Packet, AI_BUNDLE_ENTRY, AI_LANE, PROGRESS_EVENT_LANE, PROGRESS_LANE};
+use crate::binary::{Packet, AI_BUNDLE_ENTRY, AI_LANE, HOST_LANE, PROGRESS_EVENT_LANE, PROGRESS_LANE};
 use crate::progress::{self, Binding, Body, Mismatch, ProgressEvent, Rules};
 use holochain_moq_mesh::TrackPublisher;
 use crate::realtime::TickGate;
@@ -46,6 +52,9 @@ type Mesh = MeshSession<IrohMeshTransport>;
 
 /// Peer → host readiness (`race/<r>/<peer>/race-ready`).
 pub const READY_TRACK: &str = "race-ready";
+/// A player who hears from nobody waits this long before running the race alone:
+/// more likely their own network dropped out, and it usually comes back.
+pub const ISOLATED_TIMEOUT: Duration = Duration::from_secs(10);
 /// Host → all: WP3 events, here exactly one `RaceStart` (`race/<r>/<host>/events`).
 pub const EVENTS_TRACK: &str = "events";
 /// E6.5a host → all: the authoritative standings snapshot (`Latest`).
@@ -82,8 +91,6 @@ pub enum Phase {
     Countdown,
     /// Derived: GO has passed.
     Running,
-    /// Host lost after the start: humans continue, AI frozen (no migration in E6.4).
-    Degraded,
     /// Cannot (or must not) race: reason in `reason`.
     Failed,
 }
@@ -139,7 +146,6 @@ pub struct ProgressCounters {
     pub wrong_epoch: u64,
     pub wrong_schedule: u64,
     pub no_schedule: u64,
-    pub after_host_loss: u64,
     pub dropped: u64,
     pub last_error: Option<String>,
 }
@@ -157,7 +163,15 @@ pub struct Ctl {
     pub gave_up: BTreeMap<String, String>,
     /// Host: the player asked to start without whoever is not ready.
     pub start_now: bool,
+    /// The host went silent and nobody has taken over yet.
     pub host_lost: Option<String>,
+    /// Who runs the race now: the admission's host at first, then whoever WP5 elected.
+    pub host: String,
+    pub epoch: u32,
+    pub handovers: u32,
+    /// No progress accepted from the current host yet. It may have missed the last
+    /// snapshot of the one before, so its first is checked on its own.
+    pub new_host: bool,
     pub counters: Counters,
     /// The last accepted authoritative progress (published here, or received from the host).
     pub progress: Option<Body>,
@@ -174,11 +188,15 @@ pub struct RaceCtl {
     ready: Arc<Notify>,
     tasks: Mutex<Vec<tokio::task::JoinHandle<()>>>,
     pub ai_slots: Vec<u8>,
+    /// This player is the admission's host: it gathers everyone and sets the start.
     is_host: bool,
+    local: String,
     local_clock: LocalClock,
     ai_published: AtomicU64,
     rules: Rules,
     host_progress: Mutex<Option<HostProgress>>,
+    /// Listeners on the current host's tracks; replaced when the host changes.
+    follow: Mutex<Vec<tokio::task::JoinHandle<()>>>,
     /// Off only in unit tests that cannot wait whole laps of real time.
     clock_check: std::sync::atomic::AtomicBool,
     /// Clock-readiness ceiling for this race (E6.INTERNET; LAN unless opted in).
@@ -250,8 +268,12 @@ pub fn validate_start(admission: &RaceAdmission, ev: &Event) -> Result<Schedule,
     })
 }
 
+/// What following a host needs besides [`RaceCtl`] itself.
+#[derive(Clone)]
+struct Link { mesh: Arc<Mesh>, admission: RaceAdmission, generation: u32, tx: mpsc::Sender<Packet> }
+
 /// Why a progress object from the mesh was not accepted.
-enum Reject { Malformed, Stale, Invalid(String), Race, Epoch, Schedule, AfterHostLoss, Quiet }
+enum Reject { Malformed, Stale, Invalid(String), Race, Epoch, Schedule, Quiet }
 
 /// What to do with a validated schedule given the one already held.
 #[derive(Debug, PartialEq, Eq)]
@@ -298,23 +320,25 @@ impl RaceCtl {
         let is_host = admission.local == admission.host;
         let local_clock = LocalClock::new();
         let rc = Arc::new(Self {
-            ctl: Arc::new(Mutex::new(Ctl { phase: Phase::Connecting, reason: None, schedule: None, clock: None, clock_attempts: 0, renderer_ready: false, peers_ready: BTreeSet::new(), waiting_for: BTreeSet::new(), gave_up: BTreeMap::new(), start_now: false, host_lost: None, counters: Counters::default(), progress: None, last_event_id: 0 })),
+            ctl: Arc::new(Mutex::new(Ctl { phase: Phase::Connecting, reason: None, schedule: None, clock: None, clock_attempts: 0, renderer_ready: false, peers_ready: BTreeSet::new(), waiting_for: BTreeSet::new(), gave_up: BTreeMap::new(), start_now: false, host_lost: None, host: admission.host.clone(), epoch: HostEpoch::INITIAL.0, handovers: 0, new_host: false, counters: Counters::default(), progress: None, last_event_id: 0 })),
             host: Arc::new(Mutex::new(None)),
             ready: Arc::new(Notify::new()),
             tasks: Mutex::new(Vec::new()),
             ai_slots,
             is_host,
+            local: admission.local.clone(),
             local_clock,
             ai_published: AtomicU64::new(0),
             rules: Rules { laps: admission.config.laps, humans: admission.members.len(), min_lap_ms: admission.config.min_lap_ms() },
             host_progress: Mutex::new(None),
+            follow: Mutex::new(Vec::new()),
             clock_check: std::sync::atomic::AtomicBool::new(true),
             tier,
         });
         let me = rc.clone();
         let task = tokio::spawn(async move {
             let ctl = me.ctl.clone();
-            if let Err(e) = me.coordinate(mesh, admission, digest, generation, tx).await { fail(&ctl, e); }
+            if let Err(e) = me.clone().coordinate(mesh, admission, digest, generation, tx).await { fail(&ctl, e); me.resign(); }
         });
         rc.tasks.lock().unwrap().push(task);
         Ok(rc)
@@ -334,6 +358,65 @@ impl RaceCtl {
         Ok(())
     }
 
+    /// Is this player running the race now?
+    pub fn is_host_now(&self, admission: &RaceAdmission) -> bool { self.ctl.lock().unwrap().host == admission.local }
+
+    /// This player is not racing: never let it be elected, or stay, host.
+    fn resign(&self) { if let Some(h) = self.host.lock().unwrap().as_ref() { h.shutdown(); } }
+
+    /// `to` runs the race from now on (WP5 elected it). Its renderer learns so on
+    /// lane 7, ahead of anything the new host sends.
+    async fn change_host(self: &Arc<Self>, link: &Link, to: &str, epoch: u32) {
+        let index = link.admission.members.iter().position(|m| m.agent == to);
+        {
+            let mut c = self.ctl.lock().unwrap();
+            if c.phase == Phase::Failed || (c.host == to && c.epoch == epoch) { return; }
+            if c.schedule.is_none() || c.clock.is_none() {
+                c.phase = Phase::Failed;
+                c.reason = Some("the host left before the start; the race is cancelled".into());
+                drop(c);
+                return self.resign();
+            }
+            eprintln!("kart-net-sidecar: {to} takes over the race from {} at epoch {epoch}", c.host);
+            c.host = to.to_string(); c.epoch = epoch; c.host_lost = None; c.handovers += 1; c.new_host = true;
+        }
+        for t in self.follow.lock().unwrap().drain(..) { t.abort(); }
+        let ev = ProgressEvent { kind: progress::event_kind::HOST, index: index.unwrap_or(0) as u8, laps: 0, place: 0, state: 0, id: epoch, race_ms: 0, seq: 0 };
+        let _ = link.tx.send(Packet::delivery(PROGRESS_EVENT_LANE, 0, link.generation, link.admission.race_id.as_str(), u64::from(epoch), ev.encode())).await;
+        let result = if to == link.admission.local { self.open_progress(&link.mesh) } else { self.follow_host(link, to) };
+        if let Err(e) = result { eprintln!("kart-net-sidecar: change of host: {e}"); }
+    }
+
+    /// This player's authoritative progress tracks, as host.
+    fn open_progress(&self, mesh: &Mesh) -> Result<(), String> {
+        let mut guard = self.host_progress.lock().unwrap();
+        if guard.is_some() { return Ok(()); }
+        let t = |n: &str| TrackName::new(n).expect("valid track name");
+        let snapshots = mesh.publish(t(PROGRESS_TRACK), DeliveryMode::Latest).map_err(|e| format!("progress track: {e}"))?;
+        let events = mesh.publish(t(PROGRESS_EVENTS_TRACK), DeliveryMode::ReliableOrdered).map_err(|e| format!("progress events track: {e}"))?;
+        let c = self.ctl.lock().unwrap();
+        let next_id = if c.handovers > 0 { c.last_event_id + progress::HANDOVER_EVENT_GAP } else { 0 };
+        *guard = Some(HostProgress { snapshots, events, next_id });
+        Ok(())
+    }
+
+    /// Listen to `host`'s progress and, when it took over, its cup state (the
+    /// session itself listens to the admission's host on that lane).
+    fn follow_host(self: &Arc<Self>, link: &Link, host: &str) -> Result<(), String> {
+        self.spawn_progress_listeners(link, host)?;
+        if host == link.admission.host { return Ok(()); }
+        let index = link.admission.members.iter().position(|m| m.agent == host).ok_or("the new host is not admitted")? as u8;
+        let mut sub = link.mesh.subscribe_source(host, Source::Ai(0), crate::realtime::track(HOST_LANE), DeliveryMode::Latest).map_err(|e| format!("host track: {e}"))?;
+        let l = link.clone();
+        let task = tokio::spawn(async move {
+            while let Ok(Some(o)) = sub.recv_object().await {
+                let _ = l.tx.try_send(Packet::delivery(HOST_LANE, index, l.generation, l.admission.race_id.as_str(), o.seq, o.payload.to_vec()));
+            }
+        });
+        self.follow.lock().unwrap().push(task);
+        Ok(())
+    }
+
     async fn coordinate(self: Arc<Self>, mesh: Arc<Mesh>, admission: RaceAdmission, digest: Vec<u8>, generation: u32, tx: mpsc::Sender<Packet>) -> Result<(), String> {
         // 1. A peer needs the host; the host needs somebody to race. Whoever else is
         // still connecting catches up below (E6.2 authenticates and checks the digest).
@@ -345,55 +428,49 @@ impl RaceCtl {
         }
         // 2. WP5 host authority: the admission's host at epoch 1; AI slots for the empty grid places.
         let setup = HostSetup { creator: admission.host.clone(), members: admission.agents(), ai_slots: self.ai_slots.clone() };
-        let (host, mut host_events) = HostSession::start(mesh.clone(), setup, HostConfig::default(), self.local_clock).map_err(|e| format!("host session: {e}"))?;
+        let (host, mut host_events) = HostSession::start(mesh.clone(), setup, HostConfig { isolated_timeout: Some(ISOLATED_TIMEOUT), ..HostConfig::default() }, self.local_clock).map_err(|e| format!("host session: {e}"))?;
         let host = Arc::new(host);
         *self.host.lock().unwrap() = Some(host.clone());
+        let link = Link { mesh: mesh.clone(), admission: admission.clone(), generation, tx: tx.clone() };
         {
-            // Host loss: before the start the race cannot be trusted; after it, AI freezes.
-            // No new host may issue a schedule or AI in E6.4 (WP5 migration is E6.6).
-            let ctl = self.ctl.clone();
-            let (fixed_host, fixed_epoch) = (admission.host.clone(), admission.host_epoch);
+            let (me, link) = (self.clone(), link.clone());
             let watcher = tokio::spawn(async move {
-                // The admission's host at its epoch is the only authority E6.4 accepts
-                // (WP5 announces it as BecameHost / AuthorityChanged at start: not a loss).
-                let is_fixed = |host: &str, epoch: u32| host == fixed_host && u64::from(epoch) == fixed_epoch;
-                while let Ok(ev) = host_events.recv().await {
-                    let lost = match &ev {
-                        HostEvent::HostFailed { host, epoch, .. } => Some(format!("host {host} failed at epoch {}", epoch.0)),
-                        HostEvent::AuthorityChanged { to, .. } if !is_fixed(&to.host, to.epoch.0) => Some(format!("authority moved to {} at epoch {}", to.host, to.epoch.0)),
-                        HostEvent::BecameHost { authority, .. } if !is_fixed(&authority.host, authority.epoch.0) => Some(format!("this peer was elected host at epoch {} (not supported in E6.4)", authority.epoch.0)),
-                        _ => None,
+                loop {
+                    let ev = match host_events.recv().await {
+                        Ok(ev) => ev,
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                        Err(_) => break,
                     };
-                    if let Some(reason) = lost {
-                        let mut c = ctl.lock().unwrap();
-                        c.host_lost = Some(reason.clone());
-                        // "Started" means GO has passed on the agreed clock, not merely scheduled.
-                        let started = c.phase != Phase::Failed && match (c.schedule.as_ref(), c.clock.as_ref()) {
-                            (Some(s), Some(k)) => k.local_from_host(HostTime::from_millis(s.start_at_host_ms)).0 <= k.local_now().0,
-                            _ => false,
-                        };
-                        if started { if c.phase != Phase::Failed { c.phase = Phase::Degraded; c.reason = Some(format!("{reason}; AI frozen, no host migration in E6.4")); } }
-                        else { c.phase = Phase::Failed; c.reason = Some(format!("{reason} before the start; the race is cancelled")); }
+                    match ev {
+                        HostEvent::HostFailed { host, epoch, .. } => {
+                            let mut c = me.ctl.lock().unwrap();
+                            if c.schedule.is_some() && c.clock.is_some() { c.host_lost = Some(format!("host {host} went silent at epoch {}", epoch.0)); }
+                            else if c.phase != Phase::Failed {
+                                c.phase = Phase::Failed;
+                                c.reason = Some(format!("host {host} was lost before the start; the race is cancelled"));
+                                drop(c);
+                                me.resign();
+                            }
+                        }
+                        // Announced after this player's own tracks are open; another's as soon as it claims.
+                        HostEvent::BecameHost { authority: a, .. } => me.change_host(&link, &a.host, a.epoch.0).await,
+                        HostEvent::AuthorityChanged { to, .. } if to.host != link.admission.local => me.change_host(&link, &to.host, to.epoch.0).await,
+                        _ => {}
                     }
                 }
             });
             self.tasks.lock().unwrap().push(watcher);
         }
         // E6.5a: the host publishes authoritative progress; peers read it from the host only.
-        if self.is_host {
-            let t = |n: &str| TrackName::new(n).expect("valid track name");
-            let snapshots = mesh.publish(t(PROGRESS_TRACK), DeliveryMode::Latest).map_err(|e| format!("progress track: {e}"))?;
-            let events = mesh.publish(t(PROGRESS_EVENTS_TRACK), DeliveryMode::ReliableOrdered).map_err(|e| format!("progress events track: {e}"))?;
-            *self.host_progress.lock().unwrap() = Some(HostProgress { snapshots, events, next_id: 0 });
-        } else {
-            self.spawn_progress_listeners(mesh.clone(), admission.clone(), generation, tx.clone())?;
-        }
-        if !self.is_host {
-            // AI from the epoch-1 host only, decoded and tick-gated, to the renderer on lane 5.
+        if self.is_host { self.open_progress(&mesh)?; } else { self.follow_host(&link, &admission.host)?; }
+        {
+            // AI from the current host only, decoded and tick-gated, to the renderer on lane 5.
+            // The packet's sequence is the host epoch: a new host counts its own ticks.
             let mut ai = host.ai_updates();
-            let (me, race, epoch) = (self.clone(), admission.race_id.as_str().to_string(), admission.host_epoch);
+            let (me, race, local) = (self.clone(), admission.race_id.as_str().to_string(), admission.local.clone());
             let fwd = tokio::spawn(async move {
                 let mut gates: BTreeMap<u8, TickGate> = BTreeMap::new();
+                let mut epoch = 0;
                 loop {
                     let snap = match ai.recv().await {
                         Ok(s) => s,
@@ -401,14 +478,16 @@ impl RaceCtl {
                         Err(_) => break,
                     };
                     let mut c = me.ctl.lock().unwrap();
-                    if u64::from(snap.epoch.0) != epoch || c.host_lost.is_some() { c.counters.ai_wrong_epoch += 1; continue; }
+                    if c.host == local && snap.epoch.0 == c.epoch { continue; } // our own, as host
+                    if snap.epoch.0 < epoch { c.counters.ai_wrong_epoch += 1; continue; }
+                    if snap.epoch.0 > epoch { epoch = snap.epoch.0; gates.clear(); }
                     if !me.ai_slots.contains(&snap.slot) { c.counters.ai_malformed += 1; continue; }
                     let state = match KartState::decode(&snap.payload) { Ok(s) => s, Err(_) => { c.counters.ai_malformed += 1; continue; } };
                     if !gates.entry(snap.slot).or_default().accept(state.tick) { c.counters.ai_stale += 1; continue; }
                     c.counters.ai_received += 1;
                     drop(c);
                     // Stamped as the forwarder takes it from the host session (just after the network).
-                    let p = Packet::delivery(AI_LANE, snap.slot, generation, &race, 0, crate::binary::stamped(snap.payload.to_vec(), std::time::Instant::now()));
+                    let p = Packet::delivery(AI_LANE, snap.slot, generation, &race, u64::from(epoch), crate::binary::stamped(snap.payload.to_vec(), std::time::Instant::now()));
                     if tx.try_send(p).is_err() { me.ctl.lock().unwrap().counters.ai_dropped += 1; }
                 }
             });
@@ -481,6 +560,7 @@ impl RaceCtl {
             let mut events = mesh.publish(track(EVENTS_TRACK), DeliveryMode::ReliableOrdered).map_err(|e| format!("events track: {e}"))?;
             events.send(ev.encode().map_err(|e| format!("RaceStart: {e}"))?).map_err(|e| format!("RaceStart send: {e}"))?;
             {
+                host.exclude(&schedule.absent);
                 let mut c = self.ctl.lock().unwrap();
                 c.schedule = Some(schedule);
                 if c.phase == Phase::Ready { c.phase = Phase::Scheduled; }
@@ -597,8 +677,10 @@ impl RaceCtl {
                 if schedule.absent.contains(&admission.local) {
                     c.phase = Phase::Failed;
                     c.reason = Some("the race started without this player, who was not ready in time".into());
-                    return;
+                    drop(c);
+                    return me.resign();
                 }
+                if let Some(h) = me.host.lock().unwrap().as_ref() { h.exclude(&schedule.absent); }
                 match adopt(c.schedule.as_ref(), &schedule) {
                     Adopt::First => { c.schedule = Some(schedule); if c.phase == Phase::Ready { c.phase = Phase::Scheduled; } }
                     Adopt::Duplicate => c.counters.duplicate_schedules += 1,
@@ -612,8 +694,7 @@ impl RaceCtl {
 
     /// AI kart state from the host's renderer (lane 5). Rust decides who may.
     pub fn publish_ai(&self, admission: &RaceAdmission, slot: u8, payload: &[u8]) -> Result<u64, String> {
-        if admission.local != admission.host { return Err("only the admission's host publishes AI".into()); }
-        if self.ctl.lock().unwrap().host_lost.is_some() { return Err("host authority lost; AI publishing stopped".into()); }
+        if !self.is_host_now(admission) { return Err("only the host publishes AI".into()); }
         if !self.ai_slots.contains(&slot) { return Err(format!("AI slot {slot} is not on this grid")); }
         KartState::decode(payload).map_err(|e| format!("malformed AI state: {e}"))?;
         let host = self.host.lock().unwrap().clone().ok_or("host session not started yet")?;
@@ -626,8 +707,7 @@ impl RaceCtl {
     /// Bundled AI kart state from the host's renderer (lane 8): `n × (slot | KartState)`.
     /// The same checks as [`Self::publish_ai`] for every slot, then one AiBundle.
     pub fn publish_ai_bundle(&self, admission: &RaceAdmission, payload: &[u8]) -> Result<u64, String> {
-        if admission.local != admission.host { return Err("only the admission's host publishes AI".into()); }
-        if self.ctl.lock().unwrap().host_lost.is_some() { return Err("host authority lost; AI publishing stopped".into()); }
+        if !self.is_host_now(admission) { return Err("only the host publishes AI".into()); }
         if payload.is_empty() || payload.len() % AI_BUNDLE_ENTRY != 0 { return Err("malformed AI bundle".into()); }
         let mut frames = Vec::new();
         for e in payload.chunks(AI_BUNDLE_ENTRY) {
@@ -648,7 +728,7 @@ impl RaceCtl {
     fn binding(&self, admission: &RaceAdmission) -> Result<Binding, String> {
         let c = self.ctl.lock().unwrap();
         let s = c.schedule.as_ref().ok_or("no schedule yet")?;
-        Binding::new(admission.race_id.as_str(), admission.host_epoch, &s.id)
+        Binding::new(admission.race_id.as_str(), u64::from(c.epoch), &s.id)
     }
 
     /// E6.5a: the host renderer's progress snapshot (lane 6). Rust decides who
@@ -660,8 +740,7 @@ impl RaceCtl {
         r
     }
     fn publish_progress_inner(&self, admission: &RaceAdmission, payload: &[u8]) -> Result<u64, String> {
-        if admission.local != admission.host { return Err("only the admission's host publishes race progress".into()); }
-        if self.ctl.lock().unwrap().host_lost.is_some() { return Err("host authority lost; progress publishing stopped".into()); }
+        if !self.is_host_now(admission) { return Err("only the host publishes race progress".into()); }
         let binding = self.binding(admission)?;
         let body = Body::decode(payload)?;
         if self.clock_check.load(Ordering::Relaxed) {
@@ -673,8 +752,8 @@ impl RaceCtl {
                 if i64::from(body.race_ms) > since_go.max(0) + RACE_TIME_SLACK_MS { return Err(format!("race time {} ms is ahead of the host clock ({since_go} ms since GO)", body.race_ms)); }
             }
         }
-        let prev = self.ctl.lock().unwrap().progress.clone();
-        body.validate(&self.rules, prev.as_ref())?;
+        let (prev, new_host) = { let c = self.ctl.lock().unwrap(); (c.progress.clone(), c.new_host) };
+        body.validate(&self.rules, prev.as_ref().filter(|_| !new_host))?;
         let mut guard = self.host_progress.lock().unwrap();
         let host = guard.as_mut().ok_or("progress tracks not started yet")?;
         let mut next_id = host.next_id;
@@ -689,15 +768,17 @@ impl RaceCtl {
         c.counters.progress.events_published += events.len() as u64;
         c.last_event_id = next_id;
         c.progress = Some(body);
+        c.new_host = false;
         Ok(seq)
     }
 
-    /// Peer: authoritative progress from the admission's host only, bound to
+    /// Peer: authoritative progress from the current host only, bound to
     /// this race, epoch and schedule, validated like the host validated it.
-    fn spawn_progress_listeners(self: &Arc<Self>, mesh: Arc<Mesh>, admission: RaceAdmission, generation: u32, tx: mpsc::Sender<Packet>) -> Result<(), String> {
+    fn spawn_progress_listeners(self: &Arc<Self>, link: &Link, host: &str) -> Result<(), String> {
+        let Link { mesh, admission, generation, tx } = link.clone();
         let t = |n: &str| TrackName::new(n).expect("valid track name");
-        let mut snaps = mesh.subscribe(&admission.host, t(PROGRESS_TRACK), DeliveryMode::Latest).map_err(|e| format!("progress track: {e}"))?;
-        let mut events = mesh.subscribe(&admission.host, t(PROGRESS_EVENTS_TRACK), DeliveryMode::ReliableOrdered).map_err(|e| format!("progress events track: {e}"))?;
+        let mut snaps = mesh.subscribe(host, t(PROGRESS_TRACK), DeliveryMode::Latest).map_err(|e| format!("progress track: {e}"))?;
+        let mut events = mesh.subscribe(host, t(PROGRESS_EVENTS_TRACK), DeliveryMode::ReliableOrdered).map_err(|e| format!("progress events track: {e}"))?;
         let race = admission.race_id.as_str().to_string();
         let (me, a, rc) = (self.clone(), admission.clone(), race.clone());
         let tx2 = tx.clone();
@@ -706,8 +787,10 @@ impl RaceCtl {
                 let Some(body) = me.accept_wire(&a, progress::SNAPSHOT_MAGIC, &obj.payload, |me, b| {
                     let body = Body::decode(b).map_err(|_| Reject::Malformed)?;
                     let mut c = me.ctl.lock().unwrap();
-                    if let Some(p) = &c.progress { if body.seq <= p.seq { return Err(Reject::Stale); } }
-                    body.validate(&me.rules, c.progress.as_ref()).map_err(Reject::Invalid)?;
+                    let prev = c.progress.as_ref().filter(|_| !c.new_host);
+                    if prev.is_some_and(|p| body.seq <= p.seq) { return Err(Reject::Stale); }
+                    body.validate(&me.rules, prev).map_err(Reject::Invalid)?;
+                    c.new_host = false;
                     c.progress = Some(body.clone());
                     c.counters.progress.received += 1;
                     Ok(body)
@@ -733,7 +816,7 @@ impl RaceCtl {
                 if tx2.send(p).await.is_err() { break; }
             }
         });
-        self.tasks.lock().unwrap().extend([snap_task, ev_task]);
+        self.follow.lock().unwrap().extend([snap_task, ev_task]);
         Ok(())
     }
 
@@ -744,8 +827,7 @@ impl RaceCtl {
             Err(_) => { self.ctl.lock().unwrap().counters.progress.no_schedule += 1; return None; }
         };
         let result = {
-            if self.ctl.lock().unwrap().host_lost.is_some() { Err(Reject::AfterHostLoss) }
-            else { match binding.unwrap(magic, wire) {
+            { match binding.unwrap(magic, wire) {
                 Ok(b) => f(self, b),
                 Err(Mismatch::Malformed) => Err(Reject::Malformed),
                 Err(Mismatch::Race) => Err(Reject::Race),
@@ -760,7 +842,7 @@ impl RaceCtl {
                 let k = &mut c.counters.progress;
                 match r {
                     Reject::Malformed => k.malformed += 1, Reject::Stale => k.stale += 1, Reject::Race => k.wrong_race += 1,
-                    Reject::Epoch => k.wrong_epoch += 1, Reject::Schedule => k.wrong_schedule += 1, Reject::AfterHostLoss => k.after_host_loss += 1,
+                    Reject::Epoch => k.wrong_epoch += 1, Reject::Schedule => k.wrong_schedule += 1,
                     Reject::Invalid(e) => { k.invalid += 1; k.last_error = Some(e); }
                     Reject::Quiet => {}
                 }
@@ -794,7 +876,7 @@ impl RaceCtl {
         }
         let host = self.host.lock().unwrap();
         serde_json::json!({
-            "phase": phase, "reason": c.reason, "is_host": self.is_host, "ai_slots": self.ai_slots,
+            "phase": phase, "reason": c.reason, "is_host": c.host == self.local, "host": c.host, "epoch": c.epoch, "handovers": c.handovers, "ai_slots": self.ai_slots,
             "schedule": c.schedule, "start_in_ms": start_in_ms,
             "clock": clock.map(|k| { let s = k.status(None); serde_json::json!({ "offset_ms": s.offset_ms, "error_bound_ms": s.error_bound_ms, "rtt_ms": s.rtt_ms, "quality": format!("{:?}", s.quality), "samples": s.samples_used, "attempts": c.clock_attempts, "tier": self.tier.name, "max_error_bound_ms": self.tier.max_error_bound_us as f64 / 1000.0 }) }),
             "renderer_ready": c.renderer_ready, "flexible_start": true, "peers_ready": c.peers_ready, "waiting_for": c.waiting_for, "gave_up": c.gave_up, "host_lost": c.host_lost,
@@ -805,7 +887,8 @@ impl RaceCtl {
     }
 
     pub async fn stop(&self) {
-        let tasks: Vec<_> = self.tasks.lock().unwrap().drain(..).collect();
+        let mut tasks: Vec<_> = self.tasks.lock().unwrap().drain(..).collect();
+        tasks.extend(self.follow.lock().unwrap().drain(..));
         for t in &tasks { t.abort(); }
         for t in tasks { let _ = t.await; }
         if let Some(h) = self.host.lock().unwrap().take() { h.shutdown(); }

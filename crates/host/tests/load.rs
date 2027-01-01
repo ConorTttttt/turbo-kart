@@ -36,6 +36,7 @@ async fn host_migration_completes_under_a_state_flood() -> Result<()> {
         failure_timeout: Duration::from_secs(1),
         succession_timeout: Duration::from_secs(3),
         join_timeout: Duration::from_secs(3),
+        isolated_timeout: None,
     };
     let mut ts = Vec::new();
     for i in 0..3 {
