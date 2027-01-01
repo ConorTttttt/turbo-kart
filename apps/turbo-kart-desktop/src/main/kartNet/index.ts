@@ -168,6 +168,9 @@ export function registerKartNetIpc(getGameWindow: () => BrowserWindow | null | u
   }
 }
 
+const START_RETRIES = 4;
+const START_RETRY_MS = 5_000;
+
 /**
  * Starts the sidecar once Kangaroo's conductor runs and both hApps are
  * installed. Idempotent: one sidecar per app run.
@@ -197,7 +200,16 @@ export function startKartNet(admin: AdminWebsocket, binaryArgs?: string[]): Prom
     setInterval(mark, ONLINE_MARK_MS).unref();
     HOST.on('status', (status) => { if (status === 'ready') mark(); });
   }
-  return HOST.start();
+  // A busy first start can outlast one attempt. Without a retry online play would stay off
+  // until the player opened Multiplayer. Each attempt is bounded by the host.
+  const host = HOST;
+  const attempt = (left: number): Promise<void> =>
+    host.start().catch(async (e) => {
+      if (left === 0 || host.status === 'stopping' || host.status === 'stopped') throw e;
+      await new Promise((r) => setTimeout(r, START_RETRY_MS));
+      return attempt(left - 1);
+    });
+  return attempt(START_RETRIES);
 }
 
 export async function stopKartNet(): Promise<void> {

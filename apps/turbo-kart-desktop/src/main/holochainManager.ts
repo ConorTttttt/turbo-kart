@@ -1,4 +1,5 @@
 /* eslint-disable import-x/no-named-as-default-member */
+import os from 'os';
 import getPort from 'get-port';
 import fs from 'fs';
 import yaml from 'js-yaml';
@@ -127,6 +128,15 @@ export class HolochainManager {
         NO_COLOR: '1',
       },
     });
+    // On a PC without a graphics card the game draws on every processor core, and the
+    // conductor's first start (compiling the zomes) then took minutes. It is idle in a race.
+    if (process.platform === 'win32' && conductorHandle.pid) {
+      try {
+        os.setPriority(conductorHandle.pid, os.constants.priority.PRIORITY_ABOVE_NORMAL);
+      } catch (e) {
+        console.warn(`Could not raise the conductor's priority: ${e}`);
+      }
+    }
     conductorHandle.stdin.on('error', () => undefined);
     conductorHandle.stdin.write(password);
     conductorHandle.stdin.end();
