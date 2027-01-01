@@ -1,0 +1,115 @@
+# Builds the unsigned Windows installer from a Linux release's game files,
+# installs it on a clean Windows machine and starts it. Publishes nothing:
+# the installer is a run artifact.
+name: windows app
+on:
+  push:
+    branches: [claude/project-thread-jvv6ej]
+    paths: ['.github/workflows/windows-app.yml', 'apps/turbo-kart-desktop/**', '!apps/turbo-kart-desktop/spikes/**', '!**/*.md', 'crates/**', 'Cargo.lock']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: windows-app-${{ github.ref }}
+  cancel-in-progress: true
+defaults:
+  run:
+    shell: bash
+    working-directory: apps/turbo-kart-desktop
+jobs:
+  inputs:
+    name: game files from the Linux release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: |
+          npx -y yarn@1.22.22 install --frozen-lockfile --ignore-scripts
+          node node_modules/electron/install.js
+          (cd ../.. && cargo fetch --locked) & (cd ../../dna && cargo fetch --locked); wait
+      - run: node scripts/prepare-windows-inputs.mjs
+      - uses: actions/upload-artifact@v4
+        with: { name: windows-inputs, path: apps/turbo-kart-desktop/windows-inputs }
+
+  tests:
+    name: tests on Windows
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: win-tests-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: win-tests-${{ hashFiles('Cargo.lock') }}-
+      - run: |
+          echo 'OPENSSL_SRC_PERL=C:\Strawberry\perl\bin\perl.exe' >> "$GITHUB_ENV"
+          npx -y yarn@1.22.22 install --frozen-lockfile --ignore-scripts
+      - run: npx -y yarn@1.22.22 test:unit
+      - if: ${{ !cancelled() }}
+        run: cargo test --locked -p turbo-kart-sidecar --test stdio --test protocol
+
+  build:
+    name: build the installer
+    needs: inputs
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: sidecar-windows-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: sidecar-windows-${{ hashFiles('Cargo.lock') }}-
+      - uses: actions/download-artifact@v4
+        with: { name: windows-inputs, path: apps/turbo-kart-desktop/windows-inputs }
+      - run: |
+          npx -y yarn@1.22.22 install --frozen-lockfile --ignore-scripts
+          node node_modules/electron/install.js
+      - run: node scripts/build-windows.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer
+          compression-level: 0
+          path: |
+            apps/turbo-kart-desktop/dist/*-setup.exe
+            apps/turbo-kart-desktop/dist/*-setup.exe.sha256
+            apps/turbo-kart-desktop/dist/E7W1-BUILD-REPORT.json
+
+  install:
+    name: install and start it
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix: { os: [windows-2022, windows-2025] }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - uses: actions/download-artifact@v4
+        with: { name: windows-installer, path: apps/turbo-kart-desktop/dist }
+      - uses: actions/download-artifact@v4
+        with: { name: windows-inputs, path: apps/turbo-kart-desktop/windows-inputs }
+      - run: npx -y yarn@1.22.22 install --frozen-lockfile --ignore-scripts
+      - name: Install silently and check every installed file
+        run: |
+          MSYS2_ARG_CONV_EXCL='*' ./dist/*-setup.exe /S
+          node scripts/verify-windows-install.mjs
+      - name: Start the installed app and take a picture
+        shell: pwsh
+        run: ./scripts/windows-start-check.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'install-${{ matrix.os }}', path: apps/turbo-kart-desktop/test-results/ }

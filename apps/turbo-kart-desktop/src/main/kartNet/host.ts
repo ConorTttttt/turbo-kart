@@ -174,6 +174,7 @@ export class SidecarHost extends EventEmitter {
       () => {
         this.state = 'ready';
         this.emit('status', 'ready');
+        this.log(`sidecar ready (${this.o.channel}, pid ${this.child?.pid ?? '-'})`);
       },
       async (e) => {
         this.log(`startup failed: ${describe(e)}`);
