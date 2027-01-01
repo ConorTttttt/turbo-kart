@@ -495,6 +495,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "holochain-moq-player-course"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "holochain-moq-protocol"
 version = "0.1.0"
 dependencies = [
@@ -810,6 +817,28 @@ name = "pin-utils"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8b870d8c151b6f2fb93e84a13146138f05d02ed11c7e7c54f8826aaaf7c9f184"
+
+[[package]]
+name = "player_courses"
+version = "0.1.0"
+dependencies = [
+ "hdk",
+ "holochain-moq-player-course",
+ "holochain_serialized_bytes",
+ "player_courses_integrity",
+ "serde",
+]
+
+[[package]]
+name = "player_courses_integrity"
+version = "0.1.0"
+dependencies = [
+ "hdi",
+ "holo_hash",
+ "holochain-moq-player-course",
+ "holochain_serialized_bytes",
+ "serde",
+]
 
 [[package]]
 name = "proc-macro-error"

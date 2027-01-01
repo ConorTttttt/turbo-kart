@@ -1,0 +1,17 @@
+# Courses players built, and which one a lobby races. Its own network beside
+# turbo_kart: a player without it still races the built-in courses.
+---
+manifest_version: "0"
+name: player_courses
+integrity:
+  network_seed: ~
+  properties: ~
+  zomes:
+    - name: player_courses_integrity
+      path: ../../target/wasm32-unknown-unknown/release/player_courses_integrity.wasm
+coordinator:
+  zomes:
+    - name: player_courses
+      path: ../../target/wasm32-unknown-unknown/release/player_courses.wasm
+      dependencies:
+        - name: player_courses_integrity

@@ -15,6 +15,8 @@ members = [
     "turbo_kart/forge",
     "race_results/integrity",
     "race_results/coordinator",
+    "player_courses/integrity",
+    "player_courses/coordinator",
 ]
 
 [workspace.package]
@@ -29,6 +31,7 @@ holochain-moq-protocol = { path = "../crates/protocol" }
 holochain-moq-platform = { path = "../crates/platform" }
 holochain-moq-turbo-kart = { path = "../crates/turbo-kart" }
 holochain-moq-race-sheet = { path = "../crates/race-sheet" }
+holochain-moq-player-course = { path = "../crates/player-course" }
 # Coordinator only: never a dependency of an integrity zome.
 holochain-moq-kart-records = { path = "../crates/kart-records" }
 

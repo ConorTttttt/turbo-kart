@@ -1894,6 +1894,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "holochain-moq-player-course"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "holochain-moq-protocol"
 version = "0.1.0"
 dependencies = [
