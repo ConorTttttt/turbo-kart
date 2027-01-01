@@ -105,50 +105,41 @@ export async function provisionSidecar(admin: AdminWebsocket, signingKey: string
     await sidecarInterface(admin, KART_APP_ID),
   ];
 
-  const secret = new Uint8Array(crypto.randomBytes(64));
-  const grant = await admin.grantZomeCallCapability({
-    cell_id: kartCell,
-    cap_grant: {
+  // In parallel: the first grant in a new cell also runs its zomes' init, which can wait up to a
+  // minute per cell for peers that have just gone offline (135 s for all three, one by one, on Windows).
+  const grantTo = async (cell_id: CellId, zome: string, functions: readonly string[]) => {
+    const secret = new Uint8Array(crypto.randomBytes(64));
+    const action_hash = await admin.grantZomeCallCapability({ cell_id, cap_grant: {
       tag: CAP_GRANT_TAG,
-      functions: { type: 'listed', value: KART_LOBBY_FUNCTIONS.map((f) => [KART_ZOME, f]) },
+      functions: { type: 'listed', value: functions.map((f) => [zome, f]) },
       access: { type: 'assigned', value: { secret, assignees: [decodeHashFromBase64(signingKey)] } },
-    },
-  });
-  const platformSecret = new Uint8Array(crypto.randomBytes(64));
-  let platformGrant: Uint8Array;
-  try {
-    platformGrant = await admin.grantZomeCallCapability({ cell_id: platformCell, cap_grant: {
-      tag: CAP_GRANT_TAG,
-      functions: { type: 'listed', value: PLATFORM_FUNCTIONS.map(f => ['moq_directory', f]) },
-      access: { type: 'assigned', value: { secret: platformSecret, assignees: [decodeHashFromBase64(signingKey)] } },
     } });
-  } catch (e) {
-    await admin.revokeZomeCallCapability({ action_hash: grant, cell_id: kartCell });
-    throw e;
+    return { cell_id, secret, action_hash };
+  };
+  const grantResults = async (cell: CellId) => {
+    const port = await sidecarInterface(admin, RESULTS_APP_ID);
+    return { port, ...(await grantTo(cell, 'race_results', RESULTS_FUNCTIONS)) };
+  };
+  const [kartGrant, platformGrant, resultsGrant] = await Promise.allSettled([
+    grantTo(kartCell, KART_ZOME, KART_LOBBY_FUNCTIONS),
+    grantTo(platformCell, 'moq_directory', PLATFORM_FUNCTIONS),
+    resultsCell ? grantResults(resultsCell) : undefined,
+  ]);
+  if (resultsGrant.status === 'rejected') {
+    const e = resultsGrant.reason;
+    console.error(`Signed results are off: ${e instanceof Error ? e.message : e}`);
   }
-  let results: { cell: CellId; grant: Uint8Array; secret: Uint8Array; port: number } | undefined;
-  if (resultsCell) {
-    try {
-      const port = await sidecarInterface(admin, RESULTS_APP_ID);
-      const resultsSecret = new Uint8Array(crypto.randomBytes(64));
-      const resultsGrant = await admin.grantZomeCallCapability({ cell_id: resultsCell, cap_grant: {
-        tag: CAP_GRANT_TAG,
-        functions: { type: 'listed', value: RESULTS_FUNCTIONS.map((f) => ['race_results', f]) },
-        access: { type: 'assigned', value: { secret: resultsSecret, assignees: [decodeHashFromBase64(signingKey)] } },
-      } });
-      results = { cell: resultsCell, grant: resultsGrant, secret: resultsSecret, port };
-    } catch (e) {
-      console.error(`Signed results are off: ${e instanceof Error ? e.message : e}`);
-    }
-  }
+  const results = resultsGrant.status === 'fulfilled' ? resultsGrant.value : undefined;
   const revoke = async () => {
-    const settled = await Promise.allSettled([
-      admin.revokeZomeCallCapability({ action_hash: grant, cell_id: kartCell }),
-      admin.revokeZomeCallCapability({ action_hash: platformGrant, cell_id: platformCell }),
-      ...(results ? [admin.revokeZomeCallCapability({ action_hash: results.grant, cell_id: results.cell })] : []),
-    ]);
+    const granted = [kartGrant, platformGrant, resultsGrant].flatMap((g) => (g.status === 'fulfilled' && g.value ? [g.value] : []));
+    const settled = await Promise.allSettled(granted.map(({ action_hash, cell_id }) => admin.revokeZomeCallCapability({ action_hash, cell_id })));
     for (const r of settled) if (r.status === 'rejected') throw r.reason;
   };
+  if (kartGrant.status === 'rejected' || platformGrant.status === 'rejected') {
+    await revoke().catch(() => undefined);
+    throw kartGrant.status === 'rejected' ? kartGrant.reason : (platformGrant as PromiseRejectedResult).reason;
+  }
+  const { secret } = kartGrant.value, platformSecret = platformGrant.value.secret;
   try {
     const token = async (installed_app_id: string) =>
       (await admin.issueAppAuthenticationToken({

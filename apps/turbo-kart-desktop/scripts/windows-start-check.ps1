@@ -22,7 +22,7 @@ function Save-Screen($name) {
 }
 
 $shown = $false; $net = $false
-while (((Get-Date) - $t0).TotalSeconds -lt 240 -and -not ($shown -and $net)) {
+while (((Get-Date) - $t0).TotalSeconds -lt 300 -and -not ($shown -and $net)) {
   Start-Sleep 2
   $log = Read-Logs
   $shown = $log -match 'game window shown'
