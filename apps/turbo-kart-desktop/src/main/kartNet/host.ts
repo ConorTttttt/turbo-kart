@@ -8,6 +8,7 @@ import { EventEmitter } from 'events';
 import crypto from 'crypto';
 import fs from 'fs';
 import net from 'net';
+import os from 'os';
 import { Duplex } from 'stream';
 import { BinaryDecoder, body, frame, MAX_PENDING, MAX_BODY } from './binary';
 import path from 'path';
@@ -338,6 +339,10 @@ export class SidecarHost extends EventEmitter {
         stdio: ['pipe', stdio ? 'pipe' : 'ignore', 'pipe', ...(this.o.binaryEnabled ? [process.platform === 'win32' ? 'overlapped' as const : 'pipe' as const] : [])],
       });
       this.child = child;
+      // Race messages must not wait for the game's drawing on a busy PC (no right needed on Windows).
+      if (process.platform === 'win32' && child.pid) {
+        try { os.setPriority(child.pid, os.constants.priority.PRIORITY_ABOVE_NORMAL); } catch { /* normal priority still works */ }
+      }
       if (this.o.binaryEnabled) {
         const pipe=child.stdio[3] as Duplex;
         this.binary=pipe;

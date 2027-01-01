@@ -95,7 +95,7 @@ const fields = (values) => page(`(() => { for (const [k, v] of Object.entries(${
   n.dispatchEvent(new Event('change', { bubbles: true })); } return true; })()`);
 const karts = () => page(`(() => { const g = window.__game; return g?.net && JSON.parse(JSON.stringify({ state: g.state, net: g.net })); })()`);
 
-let failed;
+let failed, logs;
 try {
   await connect();
   await until('the game window', 240_000, () => main(`async (E) => { const w = ${W}; return !!w && !w.webContents.isLoading(); }`));
@@ -155,12 +155,13 @@ try {
   await sleep(HOST ? 20_000 : 5_000); // the guest leaves first
 } catch (e) {
   failed = e; log('FAIL', e.message); report.error = e.message;
-  if (cdp) { await shot('9-failed'); await text().then((t) => log('menu:', t.slice(0, 800))).catch(() => null); }
+  if (cdp) { logs = await main(`async (E) => E.app.getPath('logs')`).catch(() => undefined); await page(`window.kartNet.sessionStatus().catch((e) => String(e.message))`).then((v) => log('session', JSON.stringify(v).slice(0, 4000))).catch(() => null); await karts().then((k) => log('race', JSON.stringify({ ...k.net, karts: undefined }).slice(0, 3000))).catch(() => null); await shot('9-failed'); await text().then((t) => log('menu:', t.slice(0, 800))).catch(() => null); }
 } finally {
   try { await main('async (E) => { setTimeout(() => E.app.quit(), 50); return true; }'); cdp.close(); await until('quit', 30_000, () => exited).catch((e) => { if (exited === undefined) throw e; }); if (!failed) pass('the app quits'); } catch { /* killed below */ }
   killAll();
   fs.writeFileSync(path.join(OUT, `${ROLE}-report.json`), JSON.stringify(report, null, 2));
-  const lines = fs.readFileSync(appLog, 'utf-8').split('\n');
+  const profile = logs && fs.existsSync(logs) ? fs.readdirSync(logs).filter((f) => f.endsWith('.log')).map((f) => fs.readFileSync(path.join(logs, f), 'utf-8')).join('\n') : '';
+  const lines = `${fs.readFileSync(appLog, 'utf-8')}\n${profile}`.split('\n').filter((l) => !/diag /.test(l));
   console.log(lines.filter((l) => /STARTUP|KART-NET|rror/.test(l)).slice(0, failed ? 120 : 25).map((l) => l.slice(0, 300)).join('\n'));
 }
 console.log(failed ? 'RESULT FAIL' : 'RESULT PASS');
