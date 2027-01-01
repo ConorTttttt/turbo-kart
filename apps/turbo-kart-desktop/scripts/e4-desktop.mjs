@@ -102,7 +102,9 @@ export class Desktop {
     const env = {
       ...process.env,
       ADMIN_PORT: String(this.adminPort),
-      NODE_OPTIONS: `--inspect-port=127.0.0.1:${this.inspectPort}`,
+      // E4_SOFTWARE_GL=1: a test computer without a graphics card. The app's own command line
+      // refuses Chromium switches, so a preloaded file sets it.
+      NODE_OPTIONS: `--inspect-port=127.0.0.1:${this.inspectPort}${process.env.E4_SOFTWARE_GL === '1' ? ` --require ${path.resolve('scripts/software-gl.cjs')}` : ''}`,
       XDG_CONFIG_HOME: path.join(this.root, 'cfg'),
       XDG_DATA_HOME: path.join(this.root, 'data'),
       XDG_CACHE_HOME: path.join(this.root, 'cache'),
@@ -234,8 +236,9 @@ export class Desktop {
   }
 
   async identity(expected) {
-    const apps = await this.admin.listApps({});
-    if (apps.length !== 2) throw new Error(`${this.name}: expected exactly two hApps`);
+    // The signed-results app is a third one, on a network of its own.
+    expected = { ...expected, ...JSON.parse(fs.readFileSync('resources/expected-results-dna-hash.json', 'utf8')) };
+    const apps = await until(`${this.name} hApps`, () => this.admin.listApps({}), (a) => a.length === 3 && a.every((x) => x.status.type === 'enabled'), 30_000);
     const init = await this.value('netInit');
     if (!init.control_plane_ready || init.realtime_active || init.game_id !== 'turbo-kart') {
       throw new Error(`${this.name}: unexpected netInit state`);
@@ -253,7 +256,7 @@ export class Desktop {
         return [role, expected[role]];
       }));
     }
-    if (!summary.gaming_platform?.gaming_directory || !summary.turbo_kart?.turbo_kart) {
+    if (!summary.gaming_platform?.gaming_directory || !summary.turbo_kart?.turbo_kart || !summary.turbo_kart_results?.race_results) {
       throw new Error(`${this.name}: missing hApp roles`);
     }
     this.agent = init.agent;

@@ -140,7 +140,7 @@ export class SidecarHost extends EventEmitter {
     super();
     this.o = {
       requestTimeoutMs: 30_000,
-      startupTimeoutMs: 20_000,
+      startupTimeoutMs: 90_000,
       maxPending: 32,
       maxRestarts: 5,
       depMissingRetryMs: DEP_MISSING_RETRY_MS,
