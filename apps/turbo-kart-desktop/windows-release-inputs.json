@@ -1,10 +1,10 @@
 {
   "comment": "Owner decision D2: the hApps of the Windows app are this Linux release's bytes, never rebuilt on Windows (release-happs/). The game UI is packed again on Linux from the same game commit and must have the same digest. scripts/prepare-windows-inputs.mjs checks all of it; scripts/build-windows.mjs refuses anything that differs.",
   "source_release": {
-    "version": "0.5.1",
-    "deb_sha256": "e9c20b3ee9031c5ee1d8f45d2d09ddb5d105d72b0151e234721cffedf89ff766",
-    "commit": "6a6389eb",
-    "game_commit": "16cb44e"
+    "version": "0.5.2",
+    "deb_sha256": "c080949d1bc400f3b53df0815f706366f675f93ecd2a3a7a683fc72bfbe69f69",
+    "commit": "5e3d3eec",
+    "game_commit": "327987f4"
   },
   "licence_target": "x86_64-pc-windows-msvc",
   "native_binaries": {
@@ -31,6 +31,14 @@
       "sha256": "2478e78cee1abebd4180dbfddb5444082ae6e2102bb1d7863fafb5ed277e3516",
       "size": 817734
     },
+    "ghost_laps.happ": {
+      "sha256": "fc588978a9e4f233be1c2f1a61d204892e745a6a22eda0cc94fe7e392c7df89c",
+      "size": 839089
+    },
+    "player_courses.happ": {
+      "sha256": "66bafca0092fa62362074f574bf291c2b2ae266300710906d1947136d1593ea7",
+      "size": 839777
+    },
     "expected-dna-hashes.json": {
       "sha256": "31252388f555a2dcd9828d95a3bbf891e00a14139d154d7d1b7610bb5b35769b",
       "size": 155
@@ -38,10 +46,18 @@
     "expected-results-dna-hash.json": {
       "sha256": "70efb9ad13dd1b5f339c4161558c1b2a8ff5cb01bcc2a3b785dfab42f70a9faf",
       "size": 78
+    },
+    "expected-ghosts-dna-hash.json": {
+      "sha256": "cd2673e33f505de50dff64ad61a423c1790af5303d009462ceac8bbd7f188e8d",
+      "size": 76
+    },
+    "expected-courses-dna-hash.json": {
+      "sha256": "54e456d732f91e8d027e0b0d3823a06f673c1c1c018635e711155efa2edebde2",
+      "size": 80
     }
   },
   "ui": {
-    "comment": "Until the 0.5.1 test version is published, the game UI of the published 0.5.0.",
+    "comment": "Until the 0.5.2 test version is published, the game UI of the published 0.5.0.",
     "deb": "https://github.com/ConorTttttt/turbo-kart/releases/download/v0.5.0/dev.holochain-moq.turbo-kart_0.5.0_amd64.deb",
     "deb_sha256": "d99e1cb3e70fe35c6a2591fa76c28727ba123348044057155b069921dc3347bc",
     "files": 91,

@@ -69,8 +69,12 @@ export function requireInputs(dir = INPUTS_DIR) {
   if (pins.source_release.deb_sha256 !== RELEASE.source_release.deb_sha256) throw new Error(`windows-inputs/ comes from ${pins.source_release.version}, windows-release-inputs.json pins ${RELEASE.source_release.version}: run prepare-windows-inputs.mjs again`);
   for (const [f, { sha256: want, size }] of Object.entries(RELEASE.files)) requireFile(path.join(dir, f), want, size);
   requireDnaHashes(path.join(dir, 'expected-dna-hashes.json'));
-  requireDnaHashes(path.join(APP_DIR, 'expected-dna-hashes.json'));
-  requireDnaHashes(path.join(APP_DIR, 'expected-results-dna-hash.json'), JSON.parse(fs.readFileSync(path.join(dir, 'expected-results-dna-hash.json'), 'utf-8')));
+  // Every network this tree knows must be pinned, and be the release's.
+  const hashFiles = (names) => names.filter((f) => /^expected-.*\.json$/.test(f)).sort();
+  const mine = hashFiles(fs.readdirSync(APP_DIR));
+  const pinned = hashFiles(Object.keys(RELEASE.files));
+  if (mine.join() !== pinned.join()) throw new Error(`this tree has ${mine.join(', ')}; windows-release-inputs.json pins ${pinned.join(', ')}`);
+  for (const f of pinned) requireDnaHashes(path.join(APP_DIR, f), JSON.parse(fs.readFileSync(path.join(dir, f), 'utf-8')));
   requireUi(path.join(dir, 'ui'));
   for (const f of LICENCE_INPUTS) requireFile(path.join(dir, 'licenses', f), pins.licences[f]);
 }

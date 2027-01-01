@@ -14,7 +14,7 @@
 // 4. writes windows-inputs/, with the digests of everything in inputs.json, which
 //    the Windows build and the install check compare against.
 //
-// A new release: copy its five files into release-happs/, run with --pin (after
+// A new release: copy its .happ and hash files into release-happs/, run with --pin (after
 // checking the release's own SHA256SUMS), and set `source_release`.
 import fs from 'fs';
 import os from 'os';
