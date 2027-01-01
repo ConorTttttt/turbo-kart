@@ -23,7 +23,8 @@ use holochain_moq_hdk_bridge::{
     call_zome, parse_action_hash, ConductorConfig, HolochainPeerDirectory, ZomeCaller,
 };
 use holochain_moq_kart_records::{
-    LapBoardInput, LapRecord, ResultChecks, MAX_LAP_BOARD,
+    DriverResult, DriverResultsInput, LapBoardInput, LapRecord, ResultChecks, MAX_DRIVER_RESULTS,
+    MAX_LAP_BOARD,
 };
 use holochain_moq_node::DirectoryError;
 use holochain_moq_protocol::{AgentPubKeyB64, SignedPresence};
@@ -305,6 +306,22 @@ impl TurboKartClient {
         if rows.len() > input.limit.min(MAX_LAP_BOARD) as usize {
             return Err(DirectoryError::InvalidResponse {
                 call: "get_lap_board",
+                reason: format!("{} rows for limit {}", rows.len(), input.limit),
+            }
+            .into());
+        }
+        Ok(rows)
+    }
+
+    /// One driver's latest saved results, newest first.
+    pub async fn driver_results(
+        &self,
+        input: &DriverResultsInput,
+    ) -> Result<Vec<DriverResult>, KartError> {
+        let rows: Vec<DriverResult> = self.call("get_driver_results", input).await?;
+        if rows.len() > input.limit.min(MAX_DRIVER_RESULTS) as usize {
+            return Err(DirectoryError::InvalidResponse {
+                call: "get_driver_results",
                 reason: format!("{} rows for limit {}", rows.len(), input.limit),
             }
             .into());

@@ -11,7 +11,8 @@
 
 use hdk::prelude::*;
 use holochain_moq_kart_records::{
-    LapBoardInput, LapRecord, ResultChecks, MAX_LAP_BOARD, MAX_LAP_SCAN,
+    DriverResult, DriverResultsInput, LapBoardInput, LapRecord, ResultChecks, MAX_DRIVER_RESULTS,
+    MAX_LAP_BOARD, MAX_LAP_SCAN,
 };
 use holochain_moq_turbo_kart::{
     self as kart, CreateLobbyInput, JoinLobbyInput, JoinRecord, LeaderboardEntry, LeaderboardInput,
@@ -512,6 +513,60 @@ pub fn get_lap_board(input: LapBoardInput) -> ExternResult<Vec<LapRecord>> {
                 at_ms,
             });
         }
+    }
+    Ok(out)
+}
+
+/// One driver's latest saved results, newest first, each with its race.
+/// Left out: results the lobby's locked race does not include the driver in,
+/// and anything but the first result they saved for a race.
+#[hdk_extern]
+pub fn get_driver_results(input: DriverResultsInput) -> ExternResult<Vec<DriverResult>> {
+    let driver = AgentPubKey::try_from(input.player.as_str())
+        .map_err(|_| guest(format!("{:?} is not a player", input.player)))?;
+    let limit = input.limit.min(MAX_DRIVER_RESULTS) as usize;
+    let mut out: Vec<DriverResult> = Vec::new();
+    for link in links_newest_first(driver, LinkTypes::AgentToResult)?
+        .into_iter()
+        .take(limit)
+    {
+        let Some(h) = link_target_action(&link) else {
+            continue;
+        };
+        let Some((author, at_ms, e)) = fetch_timed::<RaceResultEntry>(h.clone())? else {
+            continue;
+        };
+        let r = e.result;
+        if author.to_string() != input.player {
+            continue;
+        }
+        let Ok(Some(race)) = get_race(r.lobby.clone()) else {
+            continue;
+        };
+        let setup = race.setup;
+        let (me, rivals): (Vec<_>, Vec<_>) = setup
+            .participants
+            .into_iter()
+            .map(|p| p.member.player)
+            .partition(|p| *p == input.player);
+        if setup.race_id != r.race_id || me.is_empty() {
+            continue;
+        }
+        // Older ones come later here, so an earlier result replaces a later one.
+        out.retain(|o| o.race_id != r.race_id);
+        out.push(DriverResult {
+            result_id: h.to_string(),
+            race_id: r.race_id,
+            at_ms,
+            track_id: setup.config.track_id,
+            class: setup.config.class,
+            laps: setup.config.laps,
+            character_id: r.character_id,
+            place: r.place,
+            finish_ms: r.finish_ms,
+            best_lap_ms: r.best_lap_ms,
+            rivals,
+        });
     }
     Ok(out)
 }

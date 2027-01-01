@@ -40,3 +40,34 @@ pub struct ResultChecks {
     /// Other players' computers that validated it and signed a receipt.
     pub validators: u32,
 }
+
+/// Most results one `get_driver_results` returns.
+pub const MAX_DRIVER_RESULTS: u32 = 50;
+
+/// `get_driver_results`: one driver's latest saved results.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DriverResultsInput {
+    /// The driver's agent key (base64).
+    pub player: String,
+    pub limit: u32,
+}
+
+/// One saved result with the race it belongs to. Time and place are the
+/// driver's own report; course, class, laps and roster are the host's.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DriverResult {
+    pub result_id: String,
+    pub race_id: String,
+    pub at_ms: i64,
+    pub track_id: String,
+    pub class: String,
+    pub laps: u8,
+    pub character_id: String,
+    /// Place on the whole grid, computer racers included.
+    pub place: u8,
+    /// `None` = did not finish.
+    pub finish_ms: Option<u32>,
+    pub best_lap_ms: Option<u32>,
+    /// The other players in the race (agent keys, base64).
+    pub rivals: Vec<String>,
+}

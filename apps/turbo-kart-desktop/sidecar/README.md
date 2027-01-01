@@ -118,6 +118,7 @@ Commands (the allowlist; nothing else is dispatched):
 | `result_save` | `{"best_lap_ms": u32 or null}` | `{"result_id": str}`: saves this player's result of the race that just ended (time and place come from the sidecar's accepted progress). Repeating it returns the same id. `race_not_ready` while racing |
 | `result_checks` | `{"result_id": str}` | `{"validators": u32}`: other computers that validated it (this computer's own results only) |
 | `lap_board` | `{"track_id", "class", "limit"}` | `{"laps": [LapRecord]}`: each driver's fastest lap, fastest first |
+| `driver_results` | `{"player", "limit"}` | `{"results": [DriverResult]}`: that driver's latest saved results with their races, newest first |
 | `player_names` | `{agents}` | `{"names": [string or null]}`, in the order asked (at most 64) |
 
 `online_mark` / `online_count` need no `net_init`; they call the directory's

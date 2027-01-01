@@ -25,7 +25,7 @@
 use std::sync::Arc;
 
 use holochain_moq_hdk_bridge::{ConductorConfig, HolochainPeerDirectory, ZomeCaller};
-use holochain_moq_kart_records::{LapBoardInput, LapRecord, ResultChecks};
+use holochain_moq_kart_records::{DriverResult, DriverResultsInput, LapBoardInput, LapRecord, ResultChecks};
 use holochain_moq_node::{DirectoryError, PeerDirectory};
 use holochain_moq_protocol::AgentPubKeyB64;
 use holochain_moq_turbo_kart::{
@@ -470,6 +470,10 @@ impl KartNet {
 
     pub async fn lap_board(&self, input: &LapBoardInput) -> Result<Vec<LapRecord>, NetError> {
         Ok(self.client.lap_board(input).await?)
+    }
+
+    pub async fn driver_results(&self, input: &DriverResultsInput) -> Result<Vec<DriverResult>, NetError> {
+        Ok(self.client.driver_results(input).await?)
     }
 
     async fn read(&self, lobby_id: &str) -> Result<LobbyState, NetError> {

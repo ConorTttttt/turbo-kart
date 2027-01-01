@@ -115,6 +115,16 @@ export function validate(command: CommandName, input: unknown[]): Validated {
       }
       return { ok: true, args: { track_id, class: cls, limit: o.limit } };
     }
+    case 'driver_results': {
+      const o = closed(a, 'request', ['player', 'limit'], []);
+      if (isErr(o)) return { ok: false, error: o };
+      const player = lobbyId(o.player);
+      if (isErr(player)) return bad('player must be 1..64 characters of [A-Za-z0-9_-]');
+      if (typeof o.limit !== 'number' || !Number.isInteger(o.limit) || o.limit < 1 || o.limit > MAX_LIST_LIMIT) {
+        return bad(`limit must be an integer 1..${MAX_LIST_LIMIT}`);
+      }
+      return { ok: true, args: { player, limit: o.limit } };
+    }
     case 'player_name_set': {
       const name = str(a, 'name', MAX_PLAYER_NAME_BYTES, 0);
       return isErr(name) ? { ok: false, error: name } : { ok: true, args: { name } };

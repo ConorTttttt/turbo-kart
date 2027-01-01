@@ -1,4 +1,4 @@
-// Electron side of kart-net: eighteen fixed control channels, lobby events,
+// Electron side of kart-net: nineteen fixed control channels, lobby events,
 // one bounded binary diagnostic channel, and the sidecar lifecycle.
 // The renderer never chooses what runs: the binary path, its arguments and
 // the conductor credentials are all decided here.
@@ -38,6 +38,7 @@ export const KART_NET_CHANNELS: Record<string, CommandName> = {
   'kart-net:result-save': 'result_save',
   'kart-net:result-checks': 'result_checks',
   'kart-net:lap-board': 'lap_board',
+  'kart-net:driver-results': 'driver_results',
 };
 /** Main → renderer: kart-net's lobby events, nothing else. */
 export const KART_NET_EVENT_CHANNEL = 'kart-net:lobby-event';

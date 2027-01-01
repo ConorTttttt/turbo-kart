@@ -104,6 +104,8 @@ test('results and lap boards: closed shapes and bounds', () => {
   assert.deepEqual(validate('result_checks', ['uhCkkX']), { ok: true, args: { result_id: 'uhCkkX' } });
   const board = { track_id: 'palm-cove', class: '100cc', limit: 20 };
   assert.deepEqual(validate('lap_board', [board]), { ok: true, args: board });
+  assert.deepEqual(validate('driver_results', [{ player: 'uhCAkX', limit: 50 }]), { ok: true, args: { player: 'uhCAkX', limit: 50 } });
+  for (const p of [{ player: 'a/b', limit: 1 }, { player: 'a' }, { player: 'a', limit: 51 }, 'a']) assert.equal(code(validate('driver_results', [p])), 'bad_request');
   for (const a of [undefined, 0, -1, 1.5, 600_001, '30000', { best_lap_ms: 1 }]) assert.equal(code(validate('result_save', [a])), 'bad_request');
   for (const a of ['', 'a/b', null]) assert.equal(code(validate('result_checks', [a])), 'bad_request');
   for (const p of [{ limit: 0 }, { limit: 51 }, { track_id: 7 }, { class: 'x'.repeat(9) }, { extra: 1 }]) {

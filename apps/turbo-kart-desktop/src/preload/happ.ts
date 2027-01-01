@@ -1,5 +1,5 @@
 // Game window preload (WP10 E3): `window.kartNet`, the game's only door to
-// the network control plane. Eighteen controls, a fixed binary-channel opener,
+// the network control plane. Nineteen controls, a fixed binary-channel opener,
 // and one event subscription;
 // no Node, filesystem, shell, generic IPC, Holochain token or zome call.
 // Arguments are checked again in main (src/main/kartNet/validate.ts).
@@ -67,6 +67,8 @@ contextBridge.exposeInMainWorld(
     resultChecks: (resultId: string) => call('kart-net:result-checks', resultId),
     /** { track_id, class, limit } -> { laps: LapRecord[] }: each driver's fastest, fastest first */
     lapBoard: (request: unknown) => call('kart-net:lap-board', request),
+    /** { player, limit } -> { results: DriverResult[] }: a driver's latest saved results, newest first */
+    driverResults: (request: unknown) => call('kart-net:driver-results', request),
     openTestChannel: () => { ipcRenderer.send('kart-net:binary-open'); },
     raceStart: (lobbyId: string) => call('kart-net:race-start', lobbyId),
     raceGet: (lobbyId: string) => call('kart-net:race-get', lobbyId),

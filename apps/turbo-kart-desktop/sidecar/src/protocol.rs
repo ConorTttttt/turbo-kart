@@ -209,6 +209,13 @@ pub struct LapBoardArgs {
     pub limit: u32,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DriverResultsArgs {
+    pub player: String,
+    pub limit: u32,
+}
+
 /// Most agents one `player_names` may ask about (the DNA's own limit).
 pub const MAX_PLAYER_NAMES: usize = 64;
 
@@ -274,9 +281,11 @@ pub enum Command {
     ResultChecks { result_id: String },
     /// Each driver's fastest lap on a course.
     LapBoard { track_id: String, class: String, limit: u32 },
+    /// One driver's latest saved results.
+    DriverResults { player: String, limit: u32 },
 }
 
-pub const COMMANDS: [&str; 19] = [
+pub const COMMANDS: [&str; 20] = [
     "net_init",
     "lobby_create",
     "lobby_list",
@@ -296,6 +305,7 @@ pub const COMMANDS: [&str; 19] = [
     "result_save",
     "result_checks",
     "lap_board",
+    "driver_results",
 ];
 
 impl Command {
@@ -364,6 +374,10 @@ impl Command {
             "lap_board" => {
                 let a: LapBoardArgs = typed(command, args)?;
                 Self::LapBoard { track_id: a.track_id, class: a.class, limit: a.limit.min(MAX_LIST_LIMIT) }
+            }
+            "driver_results" => {
+                let a: DriverResultsArgs = typed(command, args)?;
+                Self::DriverResults { player: a.player, limit: a.limit.min(MAX_LIST_LIMIT) }
             }
             "race_start" => Self::RaceStart { lobby_id: typed::<LobbyIdArgs>(command, args)?.lobby_id },
             "race_get" => Self::RaceGet { lobby_id: typed::<LobbyIdArgs>(command, args)?.lobby_id },

@@ -149,6 +149,16 @@ async function main() {
     assert.deepEqual((await p.call('lap_board', { track_id: TRACK, class: '50cc', limit: 20 })).laps, []);
   }
   pass('both players read the same lap board, fastest first, per class');
+
+  for (const p of [a, b]) for (const [who, rival, place, ms, character] of [[a, b, 2, 6200, 'rex'], [b, a, 1, 5900, 'zippy']] as const) {
+    const { results } = await p.call('driver_results', { player: who.me, limit: 50 });
+    assert.equal(results.length, 1);
+    const { result_id, at_ms, ...r } = results[0];
+    assert.ok(result_id && at_ms > 0);
+    assert.deepEqual(r, { race_id: st.race_id, track_id: TRACK, class: '100cc', laps: 1, character_id: character, place, finish_ms: ms, best_lap_ms: ms, rivals: [rival.me] });
+  }
+  await assert.rejects(a.call('driver_results', { player: 'nobody', limit: 5 }));
+  pass('each player reads the other\'s race history');
 }
 let failed: unknown;
 try { await main(); } catch (e) { failed = e; console.error('FAIL', e); }

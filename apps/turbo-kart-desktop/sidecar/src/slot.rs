@@ -220,6 +220,7 @@ impl Backend for NetSlot {
             Command::OnlineMark => { self.parts.directory.mark_online().await.map_err(control_plane)?; json(serde_json::json!({}))? },
             Command::OnlineCount => json(serde_json::json!({"online": self.parts.directory.count_online().await.map_err(control_plane)?}))?,
             Command::LapBoard { track_id, class, limit } => json(serde_json::json!({"laps": self.net()?.lap_board(&holochain_moq_kart_records::LapBoardInput { track_id, class, limit }).await?}))?,
+            Command::DriverResults { player, limit } => json(serde_json::json!({"results": self.net()?.driver_results(&holochain_moq_kart_records::DriverResultsInput { player, limit }).await?}))?,
             Command::PlayerNameSet { name } => { self.parts.directory.set_player_name(&name).await.map_err(control_plane)?; json(serde_json::json!({}))? },
             Command::PlayerNames { agents } => json(serde_json::json!({"names": self.parts.directory.player_names(&agents).await.map_err(control_plane)?}))?,
         };
