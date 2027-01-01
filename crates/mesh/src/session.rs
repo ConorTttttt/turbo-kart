@@ -393,6 +393,29 @@ impl<T: MeshTransport> MeshSession<T> {
         track: TrackName,
         mode: DeliveryMode,
     ) -> Result<TrackSubscription, MeshError> {
+        self.subscribe_impl(peer, source, track, mode, false)
+    }
+
+    /// Like [`Self::subscribe`], also for a peer that is still being dialed for
+    /// the first time: receiving starts once it connects, and fails with
+    /// [`MeshError::PeerGone`] if it never does.
+    pub fn subscribe_early(
+        &self,
+        peer: &str,
+        track: TrackName,
+        mode: DeliveryMode,
+    ) -> Result<TrackSubscription, MeshError> {
+        self.subscribe_impl(peer, Source::Agent(peer.to_string()), track, mode, true)
+    }
+
+    fn subscribe_impl(
+        &self,
+        peer: &str,
+        source: Source,
+        track: TrackName,
+        mode: DeliveryMode,
+        early: bool,
+    ) -> Result<TrackSubscription, MeshError> {
         if !self.inner.roster.contains_key(peer) {
             return Err(MeshError::NotInRoster(peer.to_string()));
         }
@@ -420,7 +443,7 @@ impl<T: MeshTransport> MeshSession<T> {
                                 | PeerState::Authenticating
                         )
                 });
-                if !recovering {
+                if !recovering && !early {
                     return Err(MeshError::NotConnected(peer.to_string()));
                 }
                 (None, None)

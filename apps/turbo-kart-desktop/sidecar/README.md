@@ -148,6 +148,14 @@ returned an empty list while the sidecar's grant was active; with `true` it list
 grant and its `revoked_at`. The listing reports access as
 `{ access_type: "assigned", assignees }` (no secret).
 
+## Starting without a missing player
+
+`session_start_now {}` (host only) starts the race without the admitted players who are not
+ready, once at least one other is. `session_status.race` reports `peers_ready`, `waiting_for`
+and `gave_up` on the host, and `schedule.absent` on everyone. The WP3 `RaceStart` grid simply
+leaves those players out. Without the command the host gives up on a player it cannot reach
+after `ENTRY_WINDOW`, and at once on one who leaves or has no usable clock.
+
 ## E6.1 race setup
 
 Race start and read-only admission are implemented; see [E61-RACE-START.md](../E61-RACE-START.md). E6.1 binds a persistent iroh identity for readiness but creates no MoQ session or live gameplay.

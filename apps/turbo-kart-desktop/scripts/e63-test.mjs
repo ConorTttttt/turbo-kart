@@ -148,7 +148,7 @@ try {
   for (const [i, d] of [alice, bob].entries()) await d.main(`async E => { const a = E.screen.getPrimaryDisplay().workArea; const w = ${W}; w.setBounds({ x: a.x + Math.floor(a.width / 2) * ${i}, y: a.y, width: Math.min(960, Math.floor(a.width / 2)), height: Math.min(720, a.height) }); return true; }`);
 
   // ------------------------------------------- 1–6: lobby, race start, admission
-  for (const d of [alice, bob]) { await click(d, '[data-action=multiplayer]'); await waitText(d, 'lobbies'); }
+  for (const d of [alice, bob]) { await click(d, '[data-action=multiplayer]'); await d.page(`document.body.dataset.entry = 'manual'; true`); await waitText(d, 'lobbies'); }
   await act(alice, '.multiplayer-screen [data-action=create]');
   await fields(alice, { name: `E63-${run}`, capacity: '2', class: '100cc', laps: '3', character_id: 'rex' });
   await act(alice, '.multiplayer-screen [data-action=submit]');

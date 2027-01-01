@@ -52,6 +52,7 @@ contextBridge.exposeInMainWorld(
     sessionStop: () => call('kart-net:session-stop'),
     /** E6.4: this race scene is loaded; the host may schedule the shared start. */
     sessionReady: () => call('kart-net:session-ready'),
+    sessionStartNow: () => call('kart-net:session-start-now'),
     /** -> { online } other players seen in the last 2-4 minutes (approximate) */
     onlineCount: () => call('kart-net:online-count'),
     /** The name other players see for this one (at most 16 characters; '' removes it). */
