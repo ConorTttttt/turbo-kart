@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- Windows: a test app (unsigned installer, built by the `windows app` workflow) that races
+  Linux players on the same network. Its control channel to the networking helper is the
+  helper's own stdin/stdout, so nothing listens that another program could open.
+
+### Fixed
+- Online play could stay off after a slow first start: the app asks for its Holochain access
+  grants at once, waits longer and tries again.
+
 ## 0.5.1 (test version) — 2027-01-01
 
 The version stays in 0.5.x on purpose: the profile folder is named after it, so an installed
