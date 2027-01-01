@@ -6,7 +6,7 @@
 - Ghost races: when a race ends, the line of the player's fastest lap is saved on Holochain if it
   beats their earlier one on that course and class. Anyone can race it later from Lap Records,
   with nobody else online. New calls `ghostSave`, `ghostBoard`, `ghostGet`.
-- Weekly Challenge on the title screen: one course and class for everyone, worked out from the
+- Weekly Challenge on the title screen: one course for everyone, worked out from the
   date, with a board of ghosts for each week.
 - Both use a new Holochain network, `ghost_laps` (its own app, `turbo_kart_ghosts`, under the same
   player key). Every computer that stores a ghost first checks that a kart could have driven its
