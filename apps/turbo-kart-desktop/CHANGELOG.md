@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+- The public player directory no longer stores IP addresses: a player's record names only the game
+  relay. Players in the same race still connect directly, so they can still see each other's IP
+  address. No DNA change: older versions race with this one, but keep publishing their own. Records
+  published earlier cannot be removed. Online play now needs the game relay to be reachable.
+  `--lan` has no relay and still publishes addresses.
+
 ## 0.5.1 (test version) — 2027-01-01
 
 The version stays in 0.5.x on purpose: the profile folder is named after it, so an installed
