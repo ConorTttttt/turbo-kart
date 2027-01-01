@@ -32,6 +32,8 @@ const MAX_COURSE_SKIP = 100_000;
 const COURSE_ID = /^uhCEk[A-Za-z0-9_-]{48}$/;
 /** Agent keys are base64url too (53 chars). */
 const AGENT = /^uhCAk[A-Za-z0-9_-]{48}$/;
+/** Who sits in a player's kart; the game knows which ids exist. */
+const DRIVER = /^[a-z0-9_]{1,16}$/;
 export const MAX_LIST_LIMIT = 50;
 export const DEFAULT_LIST_LIMIT = 20;
 /** Lobby ids are base64url action hashes (53 chars); allow some slack, no other characters. */
@@ -210,6 +212,9 @@ export function validate(command: CommandName, input: unknown[]): Validated {
       const name = str(a, 'name', MAX_PLAYER_NAME_BYTES, 0);
       return isErr(name) ? { ok: false, error: name } : { ok: true, args: { name } };
     }
+    case 'player_driver_set':
+      return typeof a === 'string' && DRIVER.test(a) ? { ok: true, args: { driver: a } } : bad('a driver id is 1..16 characters of a-z, 0-9 and _');
+    case 'player_drivers':
     case 'player_names': {
       if (!Array.isArray(a) || a.length > MAX_PLAYER_NAMES || !a.every((x) => typeof x === 'string' && AGENT.test(x))) {
         return bad(`agents must be an array of at most ${MAX_PLAYER_NAMES} agent keys`);

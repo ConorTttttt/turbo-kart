@@ -36,6 +36,8 @@ export const KART_NET_CHANNELS: Record<string, CommandName> = {
   'kart-net:online-count': 'online_count',
   'kart-net:player-name-set': 'player_name_set',
   'kart-net:player-names': 'player_names',
+  'kart-net:player-driver-set': 'player_driver_set',
+  'kart-net:player-drivers': 'player_drivers',
   'kart-net:result-save': 'result_save',
   'kart-net:result-checks': 'result_checks',
   'kart-net:lap-board': 'lap_board',

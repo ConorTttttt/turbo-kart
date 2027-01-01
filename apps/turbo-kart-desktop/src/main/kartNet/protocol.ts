@@ -26,6 +26,8 @@ export const COMMANDS = [
   'online_count',
   'player_name_set',
   'player_names',
+  'player_driver_set',
+  'player_drivers',
   'result_save',
   'result_checks',
   'lap_board',

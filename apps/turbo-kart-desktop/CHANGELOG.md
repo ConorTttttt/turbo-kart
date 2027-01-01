@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- Players choose a driver and a kart separately. The network still knows the kart only (the
+  racer id it always had), and the driver is stored on Holochain like the player's name, so no
+  network changes. Players on an older version see each kart with its usual driver. New calls
+  `playerDriverSet` and `playerDrivers`.
+
 ## 0.5.2 (test version) — 2027-01-01
 
 Everything below in one build. The version stays in 0.5.x, so an installed 0.5.0 or 0.5.1 keeps

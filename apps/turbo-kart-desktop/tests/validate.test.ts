@@ -98,6 +98,14 @@ test('player names: main checks shape and size, the DNA decides what a name may 
   for (const bad of [agent, ['../x'], [1], Array(65).fill(agent)]) assert.equal(code(validate('player_names', [bad])), 'bad_request');
 });
 
+test('player drivers: an id to set, and agents to ask about', () => {
+  const agent = `uhCAk${'a'.repeat(48)}`;
+  for (const driver of ['zippy', 'new_one2']) assert.deepEqual(validate('player_driver_set', [driver]), { ok: true, args: { driver } });
+  for (const bad of ['', 'Zippy', 'x'.repeat(17), 'a b', 7, null, undefined]) assert.equal(code(validate('player_driver_set', [bad])), 'bad_request', String(bad));
+  assert.deepEqual(validate('player_drivers', [[agent]]), { ok: true, args: { agents: [agent] } });
+  for (const bad of [agent, ['../x'], [1], Array(65).fill(agent)]) assert.equal(code(validate('player_drivers', [bad])), 'bad_request');
+});
+
 test('results and lap boards: closed shapes and bounds', () => {
   assert.deepEqual(validate('result_save', [31_250]), { ok: true, args: { best_lap_ms: 31_250 } });
   assert.deepEqual(validate('result_save', [null]), { ok: true, args: { best_lap_ms: null } });

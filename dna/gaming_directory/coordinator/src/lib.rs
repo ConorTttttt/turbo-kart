@@ -469,43 +469,31 @@ fn is_player_name(name: &str) -> bool {
         && !name.chars().any(hidden)
 }
 
-fn player_name(agent: &AgentPubKey, strategy: GetStrategy) -> ExternResult<Option<String>> {
+/// The newest text `agent` wrote about itself under `prefix`. See `set_own_text`.
+fn own_text(agent: &AgentPubKey, prefix: &[u8], strategy: GetStrategy) -> ExternResult<Option<String>> {
     let query = LinkQuery::try_new(agent.clone(), LinkTypes::Anchor)?
         .author(agent.clone())
-        .tag_prefix(LinkTag::new(PLAYER_NAME_TAG));
+        .tag_prefix(LinkTag::new(prefix));
     let newest = get_links(query, strategy)?
         .into_iter()
         .filter(|link| link.author == *agent)
         .max_by_key(|link| link.timestamp);
-    Ok(newest
-        .and_then(|link| String::from_utf8(link.tag.0[PLAYER_NAME_TAG.len()..].to_vec()).ok())
-        .filter(|name| is_player_name(name)))
+    Ok(newest.and_then(|link| String::from_utf8(link.tag.0[prefix.len()..].to_vec()).ok()))
 }
 
-/// Set the name other players see for the caller; an empty name removes it.
-/// Stored as an `Anchor` link from the caller's key to itself with the name in
-/// its tag (no integrity change, so the DNA hash is unchanged). The newest one
-/// counts. Names are not unique: the agent key stays the identity.
-#[hdk_extern]
-pub fn set_player_name(name: String) -> ExternResult<()> {
-    if !name.is_empty() && !is_player_name(&name) {
-        return Err(wasm_error!(WasmErrorInner::Guest(format!(
-            "a player name is 1 to {MAX_PLAYER_NAME_CHARS} characters, without outer spaces or control characters"
-        ))));
-    }
+/// Write `text` about the caller under `prefix`, unless it is what stands there already.
+/// Stored as an `Anchor` link from the caller's key to itself with the text in
+/// its tag (no integrity change, so the DNA hash is unchanged). The newest one counts.
+fn set_own_text(prefix: &[u8], text: &str) -> ExternResult<()> {
     let me = agent_info()?.agent_initial_pubkey;
-    if player_name(&me, GetStrategy::Local)?.unwrap_or_default() == name {
+    if own_text(&me, prefix, GetStrategy::Local)?.unwrap_or_default() == text {
         return Ok(());
     }
-    let tag = LinkTag::new([PLAYER_NAME_TAG, name.as_bytes()].concat());
-    create_link(me.clone(), me, LinkTypes::Anchor, tag)?;
+    create_link(me.clone(), me, LinkTypes::Anchor, LinkTag::new([prefix, text.as_bytes()].concat()))?;
     Ok(())
 }
 
-/// The names of `agents`, in the same order; `None` for an agent without one.
-/// `Anchor` links are not validated, so only an agent's own links are read.
-#[hdk_extern]
-pub fn get_player_names(agents: Vec<AgentPubKey>) -> ExternResult<Vec<Option<String>>> {
+fn own_texts(agents: Vec<AgentPubKey>, prefix: &[u8], valid: fn(&str) -> bool) -> ExternResult<Vec<Option<String>>> {
     if agents.len() > MAX_PLAYER_NAME_LOOKUP {
         return Err(wasm_error!(WasmErrorInner::Guest(format!(
             "at most {MAX_PLAYER_NAME_LOOKUP} agents per call"
@@ -513,8 +501,55 @@ pub fn get_player_names(agents: Vec<AgentPubKey>) -> ExternResult<Vec<Option<Str
     }
     agents
         .iter()
-        .map(|agent| player_name(agent, GetStrategy::default()))
+        .map(|agent| Ok(own_text(agent, prefix, GetStrategy::default())?.filter(|text| valid(text))))
         .collect()
+}
+
+/// Set the name other players see for the caller; an empty name removes it.
+/// Names are not unique: the agent key stays the identity.
+#[hdk_extern]
+pub fn set_player_name(name: String) -> ExternResult<()> {
+    if !name.is_empty() && !is_player_name(&name) {
+        return Err(wasm_error!(WasmErrorInner::Guest(format!(
+            "a player name is 1 to {MAX_PLAYER_NAME_CHARS} characters, without outer spaces or control characters"
+        ))));
+    }
+    set_own_text(PLAYER_NAME_TAG, &name)
+}
+
+/// The names of `agents`, in the same order; `None` for an agent without one.
+/// `Anchor` links are not validated, so only an agent's own links are read.
+#[hdk_extern]
+pub fn get_player_names(agents: Vec<AgentPubKey>) -> ExternResult<Vec<Option<String>>> {
+    own_texts(agents, PLAYER_NAME_TAG, is_player_name)
+}
+
+/// Longest id of a driver (who sits in a player's kart; only a look).
+const MAX_PLAYER_DRIVER_LEN: usize = 16;
+const PLAYER_DRIVER_TAG: &[u8] = b"player_driver:";
+
+/// Shape only: the game knows which drivers exist, so a new one needs no change here.
+fn is_player_driver(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= MAX_PLAYER_DRIVER_LEN
+        && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+}
+
+/// Set the driver other players see in the caller's kart. Kept like the name.
+#[hdk_extern]
+pub fn set_player_driver(driver: String) -> ExternResult<()> {
+    if !is_player_driver(&driver) {
+        return Err(wasm_error!(WasmErrorInner::Guest(format!(
+            "a driver id is 1 to {MAX_PLAYER_DRIVER_LEN} characters of a-z, 0-9 and _"
+        ))));
+    }
+    set_own_text(PLAYER_DRIVER_TAG, &driver)
+}
+
+/// The drivers of `agents`, in the same order; `None` for an agent that has not chosen one.
+#[hdk_extern]
+pub fn get_player_drivers(agents: Vec<AgentPubKey>) -> ExternResult<Vec<Option<String>>> {
+    own_texts(agents, PLAYER_DRIVER_TAG, is_player_driver)
 }
 
 /// Register a game under the caller's key (`game.developer` must be the

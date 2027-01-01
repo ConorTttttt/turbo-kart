@@ -59,6 +59,10 @@ contextBridge.exposeInMainWorld(
     playerNameSet: (name: string) => call('kart-net:player-name-set', name),
     /** agents (at most 64) -> { names: (string | null)[] } in the same order */
     playerNames: (agents: string[]) => call('kart-net:player-names', agents),
+    /** The driver other players see in this one's kart (an id of the game's, e.g. 'zippy'). */
+    playerDriverSet: (driver: string) => call('kart-net:player-driver-set', driver),
+    /** agents (at most 64) -> { drivers: (string | null)[] } in the same order */
+    playerDrivers: (agents: string[]) => call('kart-net:player-drivers', agents),
     /**
      * Save this player's result of the online race that just ended; asking again is safe.
      * bestLapMs: integer or null -> { result_id, lobby_id, signed }; `signed`: whether

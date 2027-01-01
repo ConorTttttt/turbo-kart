@@ -128,6 +128,8 @@ Commands (the allowlist; nothing else is dispatched):
 | `course_list` | `{"skip", "limit"}` (at most 50) | `{"courses": [CourseRow]}`: shared courses, newest first |
 | `course_get` | `{"course_id"}` | the course as `course_publish` takes it |
 | `player_names` | `{agents}` | `{"names": [string or null]}`, in the order asked (at most 64) |
+| `player_driver_set` | `{driver}` | `{}`: the driver other players see in this player's kart (an id of `a-z0-9_`, at most 16) |
+| `player_drivers` | `{agents}` | `{"drivers": [string or null]}`, in the order asked (at most 64) |
 
 `online_mark` / `online_count` need no `net_init`; they call the directory's
 `mark_online` / `count_online` (an `Anchor` link per agent in a 120 s `online.<bucket>`

@@ -199,6 +199,12 @@ pub struct PlayerNameArgs {
     pub name: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlayerDriverArgs {
+    pub driver: String,
+}
+
 /// The one thing the renderer adds to a saved result; the sidecar takes the
 /// rest from the race itself and checks this against it (`result.rs`).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -287,7 +293,7 @@ pub struct CourseIdArgs {
     pub course_id: String,
 }
 
-/// Most agents one `player_names` may ask about (the DNA's own limit).
+/// Most agents one `player_names` or `player_drivers` may ask about (the DNA's own limit).
 pub const MAX_PLAYER_NAMES: usize = 64;
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -351,6 +357,10 @@ pub enum Command {
     PlayerNameSet { name: String },
     /// The names of these agents.
     PlayerNames { agents: Vec<String> },
+    /// The driver other players see in this one's kart.
+    PlayerDriverSet { driver: String },
+    /// The drivers of these agents.
+    PlayerDrivers { agents: Vec<String> },
     /// Save this player's result of the race that just ended.
     ResultSave { best_lap_ms: Option<u32> },
     /// How many other computers have checked a saved result.
@@ -377,7 +387,7 @@ pub enum Command {
     CourseGet { course_id: String },
 }
 
-pub const COMMANDS: [&str; 29] = [
+pub const COMMANDS: [&str; 31] = [
     "net_init",
     "lobby_create",
     "lobby_list",
@@ -395,6 +405,8 @@ pub const COMMANDS: [&str; 29] = [
     "online_count",
     "player_name_set",
     "player_names",
+    "player_driver_set",
+    "player_drivers",
     "result_save",
     "result_checks",
     "lap_board",
@@ -467,12 +479,13 @@ impl Command {
             "online_mark" => { typed::<Empty>(command,args)?; Self::OnlineMark },
             "online_count" => { typed::<Empty>(command,args)?; Self::OnlineCount },
             "player_name_set" => Self::PlayerNameSet { name: typed::<PlayerNameArgs>(command, args)?.name },
-            "player_names" => {
+            "player_driver_set" => Self::PlayerDriverSet { driver: typed::<PlayerDriverArgs>(command, args)?.driver },
+            "player_names" | "player_drivers" => {
                 let agents = typed::<AgentsArgs>(command, args)?.agents;
                 if agents.len() > MAX_PLAYER_NAMES {
                     return Err(IpcError::new(IpcErrorCode::BadRequest, format!("{command}: at most {MAX_PLAYER_NAMES} agents")));
                 }
-                Self::PlayerNames { agents }
+                if command == "player_names" { Self::PlayerNames { agents } } else { Self::PlayerDrivers { agents } }
             }
             "result_save" => Self::ResultSave { best_lap_ms: typed::<ResultSaveArgs>(command, args)?.best_lap_ms },
             "result_checks" => Self::ResultChecks { result_id: typed::<ResultIdArgs>(command, args)?.result_id },

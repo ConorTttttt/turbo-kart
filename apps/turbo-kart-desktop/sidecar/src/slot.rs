@@ -356,6 +356,8 @@ impl Backend for NetSlot {
             Command::DriverResults { player, limit } => json(serde_json::json!({"results": self.net()?.driver_results(&holochain_moq_kart_records::DriverResultsInput { player, limit }).await?}))?,
             Command::PlayerNameSet { name } => { self.parts.directory.set_player_name(&name).await.map_err(control_plane)?; json(serde_json::json!({}))? },
             Command::PlayerNames { agents } => json(serde_json::json!({"names": self.parts.directory.player_names(&agents).await.map_err(control_plane)?}))?,
+            Command::PlayerDriverSet { driver } => { self.parts.directory.set_player_driver(&driver).await.map_err(control_plane)?; json(serde_json::json!({}))? },
+            Command::PlayerDrivers { agents } => json(serde_json::json!({"drivers": self.parts.directory.player_drivers(&agents).await.map_err(control_plane)?}))?,
         };
         Ok((value, None))
     }
