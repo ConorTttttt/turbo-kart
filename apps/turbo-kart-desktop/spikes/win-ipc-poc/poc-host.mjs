@@ -430,9 +430,10 @@ async function checkCrash() {
     const tk = Date.now();
     k.child.kill('SIGKILL'); // TerminateProcess on Windows
     const o = await pending;
-    crashB = { rejected: o.filter((x) => x.status === 'rejected').length, fail_latency_ms: Date.now() - tk, exit: await k.exit };
+    // A request the child answered before the kill landed is not lost; none may stay pending.
+    crashB = { rejected: o.filter((x) => x.status === 'rejected').length, answered: o.filter((x) => x.status === 'fulfilled').length, fail_latency_ms: Date.now() - tk, exit: await k.exit };
   }
-  record('7', 'sidecar crash: pending requests fail promptly, no process left', failed >= 5 && crashA.fail_latency_ms < 2000 && crashA.gone && crashB.rejected === 2 && crashB.fail_latency_ms < 2000, {
+  record('7', 'sidecar crash: pending requests fail promptly, no process left', failed >= 5 && crashA.fail_latency_ms < 2000 && crashA.gone && crashB.rejected + crashB.answered === 2 && crashB.exit?.signal === 'SIGKILL' && crashB.fail_latency_ms < 2000, {
     abort_after_3rd_request: crashA, external_kill: crashB,
   });
 }
