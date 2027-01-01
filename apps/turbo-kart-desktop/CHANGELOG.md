@@ -3,6 +3,10 @@
 ## Unreleased
 
 ### Added
+- An online race or cup carries on when the host leaves: another player's game takes over the
+  computer racers, items, laps and the cup, at once if the host quits and after about two
+  seconds if its game or network dies. Everyone needs this version. See the game's
+  `docs/HOST-MIGRATION.md`. Test: `scripts/host-leaves-test.mjs`.
 - Player names: a player picks a name in the online screens and the others see it in the
   lobby list, the room, above karts, in the standings and in the results. It is stored on
   Holochain, signed by the player who wrote it. New calls `playerNameSet` and `playerNames`.

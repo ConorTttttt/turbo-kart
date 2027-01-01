@@ -1,4 +1,4 @@
-// The host leaves an online race: three game windows (headless Chromium, the real game source),
+// The host leaves an online race: three game windows (PLAYERS=2: two) (headless Chromium, the real game source),
 // each with its own race networking process (sidecar/examples/race_node.rs: real iroh endpoints,
 // the sidecar's own session code). No Holochain and no Electron, so the lobby is skipped and the
 // admission is made up here. Karts are driven by the game's own driver through normal physics.
@@ -23,7 +23,7 @@ const [what = 'race', how = 'leave'] = process.argv.slice(2);
 const cup = what === 'cup';
 const game = path.resolve(process.env.TURBO_KART_GAME_DIR || path.join(root, '../turbo-kart-rally-main'));
 const three = path.resolve(process.env.TURBO_KART_THREE || path.join(here, '../resources/ui/vendor/three@0.170.0'));
-const out = path.resolve(process.env.OUT_DIR || path.join(here, '../test-results/host-leaves'), `${what}-${how}`);
+const out = path.resolve(process.env.OUT_DIR || path.join(here, '../test-results/host-leaves'), `${what}-${how}${process.env.PLAYERS || ''}`);
 fs.mkdirSync(out, { recursive: true });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const t0 = Date.now();
@@ -53,7 +53,8 @@ class Node_ {
 }
 
 // ------------------------------------------------------------------ game files and a WebSocket per window
-const nodes = [1, 2, 3].map((n) => new Node_(n));
+const PLAYERS = Number(process.env.PLAYERS || 3);
+const nodes = [1, 2, 3].slice(0, PLAYERS).map((n) => new Node_(n));
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.glb': 'model/gltf-binary' };
 const server = http.createServer((req, res) => {
   const url = decodeURIComponent(new URL(req.url, 'http://x').pathname);
@@ -113,7 +114,7 @@ try {
   const plan = { race_id: crypto.randomBytes(16).toString('hex'), host: members[host].agent, track_id: cup ? 'adventure-cup' : (process.env.TRACK || 'palm-cove'), laps: Number(process.env.LAPS || 1), members: order.map((i) => members[i]) };
   await Promise.all(nodes.map((n) => n.call('start', plan)));
   await until('sessions', () => Promise.all(nodes.map((n) => n.call('status'))), (v) => v.every((s) => s.state === 'connected'), 30_000);
-  log('three players connected;', members[host].name, 'is the host');
+  log(`${PLAYERS} players connected;`, members[host].name, 'is the host');
 
   browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--disable-background-timer-throttling', '--disable-renderer-backgrounding'] });
   const pages = await Promise.all(nodes.map(async (_, i) => {
@@ -127,7 +128,7 @@ try {
     await page.waitForFunction(() => window.__game?.state === 'title', null, { timeout: 90_000 });
     return page;
   }));
-  log('three game windows open');
+  log('game windows open');
   const names = Object.fromEntries(members.map((m) => [m.agent, m.name]));
   await Promise.all(pages.map((p) => p.evaluate(async ({ names, config, participants }) => {
     const port = await new Promise((r) => { addEventListener('message', (e) => { if (e.data === 'kart-net:test-channel') r(e.ports[0]); }, { once: true }); window.__net.openTestChannel(); });
@@ -161,7 +162,7 @@ try {
     results.takeoverMs = Date.now() - at;
     const next = v.findIndex((x) => x.isHost);
     log(members[rest[next]].name, `is the new host after ${results.takeoverMs} ms; computer racers here: ${v.map((x) => x.ais).join('/')}`);
-    assert.equal(v[next].ais, 5); assert.equal(v[1 - next].ais, 0);
+    assert.deepEqual(v.map((x) => x.ais), v.map((_, i) => (i === next ? 8 - PLAYERS : 0)));
     assert.equal(rest[next], rest[0], 'the first in line');
     return { before, next };
   };
@@ -172,21 +173,21 @@ try {
     for (const [i, v] of b.entries()) {
       assert.ok(v.seq > a[i].seq, 'snapshots go on'); assert.equal(v.items, true);
       // Every computer racer moves on both screens, and none lost ground or a lap in the change.
-      for (let k = 3; k < 8; k++) {
+      for (let k = PLAYERS; k < 8; k++) {
         if (v.racers[k].state === 0 && a[i].racers[k].state === 0) assert.ok(v.racers[k].progress > a[i].racers[k].progress, `racer ${k} moves (window ${i}): ${a[i].racers[k].progress} -> ${v.racers[k].progress}`);
         assert.ok(v.racers[k].progress > before[i].racers[k].progress, `racer ${k} kept its progress`);
       }
     }
     log('racing on: computer racers, standings and items all run');
   };
-  const same = (v) => { const key = (x) => JSON.stringify(x.results.map((r) => [r.place, r.index, r.time, r.state])); assert.equal(key(v[0]), key(v[1])); return v[0].results; };
+  const same = (v) => { const key = (x) => JSON.stringify(x.results.map((r) => [r.place, r.index, r.time, r.state])); for (const x of v) assert.equal(key(x), key(v[0])); return v[0].results; };
 
   if (!cup) {
     await mid(stay);
     await goesOn(await handOver(2));
     const v = await finished(stay, 'finish');
     results.finish = same(v).map((r) => `${r.place}. ${r.name} ${r.time ?? r.state}`);
-    log('both windows show the same results:', results.finish.join(', '));
+    log('every window shows the same results:', results.finish.join(', '));
     assert.equal(v[0].results.filter((r) => r.state === 'finished').length, 7);
   } else {
     await finished(pages, 'course 1');
@@ -204,7 +205,7 @@ try {
     log('course 3 started');
     const v = await finished(stay, 'course 3');
     await sleep(1000); await shot(stay[0], 'cup-final');
-    assert.deepEqual(v.map((x) => x.courses), [3, 3]); assert.deepEqual(v[0].cup, v[1].cup);
+    for (const x of v) { assert.equal(x.courses, 3); assert.deepEqual(x.cup, v[0].cup); }
     results.cup = v[0].cup;
     log('final standings agree:', JSON.stringify(results.cup));
   }
