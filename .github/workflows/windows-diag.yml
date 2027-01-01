@@ -1,0 +1,34 @@
+# Temporary: why is the first grant slow on a clean Windows machine?
+name: windows first start diagnosis
+on:
+  push:
+    branches: [claude/project-thread-jvv6ej]
+    paths: ['.github/workflows/windows-diag.yml']
+permissions: { contents: read, actions: read }
+jobs:
+  diag:
+    strategy: { fail-fast: false, matrix: { mode: [normal, minimized] } }
+    name: ${{ matrix.mode }}
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: windows-installer, path: dist, run-id: 53072626138, github-token: '${{ github.token }}' }
+      - shell: pwsh
+        run: |
+          Start-Process (Get-ChildItem dist -Recurse -Filter *-setup.exe).FullName -ArgumentList '/S' -Wait
+          $root = "$env:LOCALAPPDATA\Programs\dev.holochain-moq.turbo-kart"
+          $rust = 'info,holochain_sqlite=warn,holochain_wasmer_host=warn'
+          $app = Start-Process "$root\dev.holochain-moq.turbo-kart.exe" -PassThru -ArgumentList '--profile', 'diag', '--holochain-rust-log', $rust
+          Add-Type -Namespace W -Name U -MemberDefinition '[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);'
+          "cores: $env:NUMBER_OF_PROCESSORS"
+          $prev = @{}
+          foreach ($i in 1..20) {
+            Start-Sleep 10
+            if ('${{ matrix.mode }}' -eq 'minimized') { $app.Refresh(); if ($app.MainWindowHandle -ne 0) { [W.U]::ShowWindow($app.MainWindowHandle, 6) | Out-Null } }
+            $line = Get-Process | Where-Object { $_.Path -like "$root*" } | ForEach-Object { $d = $_.CPU - [double]$prev[$_.Id]; $prev[$_.Id] = $_.CPU; "$($_.Name.Substring(0,8)):$([int]($d * 10))%" }
+            "$(Get-Date -Format HH:mm:ss) $($line -join '  ')"
+          }
+          $log = Get-ChildItem "$env:APPDATA\dev.holochain-moq.turbo-kart", "$env:APPDATA\Turbo Kart Rally" -Recurse -Filter '*.log' -ErrorAction SilentlyContinue
+          $log | ForEach-Object { Get-Content $_.FullName } | Select-Object -First 900 | ForEach-Object { $_.Substring(0, [Math]::Min(420, $_.Length)) }
+          Stop-Process $app -Force
