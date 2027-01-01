@@ -16,6 +16,9 @@ function Save-Screen($name) {
   $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
   [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Location, [System.Drawing.Point]::Empty, $b.Size)
   $bmp.Save("$out\$name.png")
+  $ms = New-Object System.IO.MemoryStream
+  $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Jpeg)
+  "PICTURE $name $([Convert]::ToBase64String($ms.ToArray()))" # readable where only the log can be fetched
 }
 
 $shown = $false; $net = $false

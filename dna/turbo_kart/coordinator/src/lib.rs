@@ -557,6 +557,7 @@ pub fn get_driver_results(input: DriverResultsInput) -> ExternResult<Vec<DriverR
         out.push(DriverResult {
             result_id: h.to_string(),
             race_id: r.race_id,
+            lobby: r.lobby,
             at_ms,
             track_id: setup.config.track_id,
             class: setup.config.class,

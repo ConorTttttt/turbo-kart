@@ -142,6 +142,9 @@ pub struct Provision {
     pub origin: String,
     pub platform: AppAccess,
     pub kart: AppAccess,
+    /// The signed-results app; absent when it is not installed.
+    #[serde(default)]
+    pub results: Option<AppAccess>,
     #[serde(default)]
     pub endpoint_key_path: Option<String>,
     #[serde(default)]
@@ -216,6 +219,12 @@ pub struct DriverResultsArgs {
     pub limit: u32,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RaceSignaturesArgs {
+    pub lobbies: Vec<String>,
+}
+
 /// Most agents one `player_names` may ask about (the DNA's own limit).
 pub const MAX_PLAYER_NAMES: usize = 64;
 
@@ -285,9 +294,11 @@ pub enum Command {
     LapBoard { track_id: String, class: String, limit: u32 },
     /// One driver's latest saved results.
     DriverResults { player: String, limit: u32 },
+    /// Who signed the finishing order of these races (lobby ids).
+    RaceSignatures { lobbies: Vec<String> },
 }
 
-pub const COMMANDS: [&str; 21] = [
+pub const COMMANDS: [&str; 22] = [
     "net_init",
     "lobby_create",
     "lobby_list",
@@ -309,6 +320,7 @@ pub const COMMANDS: [&str; 21] = [
     "result_checks",
     "lap_board",
     "driver_results",
+    "race_signatures",
 ];
 
 impl Command {
@@ -382,6 +394,13 @@ impl Command {
             "driver_results" => {
                 let a: DriverResultsArgs = typed(command, args)?;
                 Self::DriverResults { player: a.player, limit: a.limit.min(MAX_LIST_LIMIT) }
+            }
+            "race_signatures" => {
+                let lobbies = typed::<RaceSignaturesArgs>(command, args)?.lobbies;
+                if lobbies.len() > holochain_moq_kart_records::MAX_SIGNATURE_RACES {
+                    return Err(IpcError::new(IpcErrorCode::InvalidInput, "too many races"));
+                }
+                Self::RaceSignatures { lobbies }
             }
             "race_start" => Self::RaceStart { lobby_id: typed::<LobbyIdArgs>(command, args)?.lobby_id },
             "race_get" => Self::RaceGet { lobby_id: typed::<LobbyIdArgs>(command, args)?.lobby_id },

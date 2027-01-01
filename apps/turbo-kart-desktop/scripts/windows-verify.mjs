@@ -48,8 +48,7 @@ export async function verifyAppDir(root, { sidecarSha256 } = {}) {
   if (sidecarSha256 && sidecar !== sidecarSha256) throw new Error(`kart-net-sidecar.exe is ${sidecar}, the build produced ${sidecarSha256}`);
   if (fs.readFileSync(path.join(bins, BINARIES.sidecar)).includes(Buffer.from('VCRUNTIME140.dll', 'latin1'))) throw new Error('kart-net-sidecar.exe imports VCRUNTIME140.dll');
 
-  requireFile(path.join(res, 'gaming_platform.happ'), PINS.files['gaming_platform.happ'].sha256, PINS.files['gaming_platform.happ'].size);
-  requireFile(path.join(res, 'kangaroo.happ'), PINS.files['kangaroo.happ'].sha256, PINS.files['kangaroo.happ'].size);
+  for (const [f, { sha256, size }] of Object.entries(PINS.files)) requireFile(path.join(res, f), sha256, size);
   requireDnaHashes(path.join(res, 'expected-dna-hashes.json'));
   const ui = requireUi(path.join(res, 'ui'));
 
@@ -75,7 +74,7 @@ export async function verifyAppDir(root, { sidecarSha256 } = {}) {
     executable: { file: EXECUTABLE, sha256: sha256File(exe) },
     fuses: Object.fromEntries(Object.entries(FUSES).map(([k, v]) => [FuseV1Options[k], v ? 'enabled' : 'disabled'])),
     binaries: { [BINARIES.holochain]: holochain, [BINARIES.lair]: lair, [BINARIES.sidecar]: sidecar },
-    happs: { 'gaming_platform.happ': PINS.files['gaming_platform.happ'].sha256, 'kangaroo.happ': PINS.files['kangaroo.happ'].sha256 },
+    release_files: PINS.files,
     dna_hashes: PINS.dna_hashes,
     ui_digest_bytewise: ui,
     licences: Object.fromEntries(manifest.documents.map((d) => [d.path, d.sha256])),

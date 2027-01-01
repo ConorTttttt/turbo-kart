@@ -11,7 +11,7 @@ export const APP_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url))
 export const INPUTS_DIR = path.join(APP_DIR, 'windows-inputs');
 /** What is pinned in the tree: the Linux release to take files from, and the native binaries. */
 export const RELEASE = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'windows-release-inputs.json'), 'utf-8'));
-/** What prepare-windows-inputs.mjs took from that release: digests of every input. */
+/** The release's files prepare-windows-inputs.mjs verified, plus what it generated. */
 export const inputs = () => JSON.parse(fs.readFileSync(path.join(INPUTS_DIR, 'inputs.json'), 'utf-8'));
 export const LICENCE_INPUTS = ['three.js-LICENSE.txt', 'CAL-1.0.txt', 'RUST-CRATES.txt'];
 
@@ -66,10 +66,11 @@ export function requireDnaHashes(file, want = inputs().dna_hashes) {
 /** windows-inputs/ is complete, unchanged, from the pinned release, and on this tree's DNA hashes. */
 export function requireInputs(dir = INPUTS_DIR) {
   const pins = inputs();
-  if (pins.source_release.sha256 !== RELEASE.source_release.sha256) throw new Error(`windows-inputs/ comes from ${pins.source_release.version}, windows-release-inputs.json pins ${RELEASE.source_release.version}: run prepare-windows-inputs.mjs again`);
-  for (const [f, { sha256: want, size }] of Object.entries(pins.files)) requireFile(path.join(dir, f), want, size);
+  if (pins.source_release.deb_sha256 !== RELEASE.source_release.deb_sha256) throw new Error(`windows-inputs/ comes from ${pins.source_release.version}, windows-release-inputs.json pins ${RELEASE.source_release.version}: run prepare-windows-inputs.mjs again`);
+  for (const [f, { sha256: want, size }] of Object.entries(RELEASE.files)) requireFile(path.join(dir, f), want, size);
   requireDnaHashes(path.join(dir, 'expected-dna-hashes.json'));
   requireDnaHashes(path.join(APP_DIR, 'expected-dna-hashes.json'));
+  requireDnaHashes(path.join(APP_DIR, 'expected-results-dna-hash.json'), JSON.parse(fs.readFileSync(path.join(dir, 'expected-results-dna-hash.json'), 'utf-8')));
   requireUi(path.join(dir, 'ui'));
   for (const f of LICENCE_INPUTS) requireFile(path.join(dir, 'licenses', f), pins.licences[f]);
 }

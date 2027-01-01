@@ -2,7 +2,7 @@
 // Electron, conductor, Lair, networking helper and game, driven through the
 // game's own menus. Run one as host and one as guest, on any two systems:
 //
-//   npx asar extract <...>/resources/app.asar <dir>
+//   npx asar extract <...>/resources/app.asar <dir>      (or <dir> = this built tree)
 //   APP_ROOT=<dir> ROLE=host|guest LOBBY=<shared name> node scripts/two-computer-race-test.mjs
 //
 // The packaged .exe refuses a debugger (its fuses), so this runs the extracted
@@ -39,7 +39,9 @@ async function until(what, ms, read, every = 500) {
 const port = await getPort({ host: '127.0.0.1' });
 const hook = path.join(OUT, 'software-rendering.cjs');
 // These machines have no graphics card.
-fs.writeFileSync(hook, "if (process.type === 'browser') require('electron').app.commandLine.appendSwitch('enable-unsafe-swiftshader');\n");
+fs.writeFileSync(hook, `const M = require('module'), load = M._load; let done;
+M._load = function (r, ...a) { const e = load.call(this, r, ...a); if (r === 'electron' && !done && e?.app) { done = true; e.app.commandLine.appendSwitch('enable-unsafe-swiftshader'); } return e; };
+`);
 const electron = path.resolve('node_modules/electron/dist', WIN ? 'electron.exe' : 'electron');
 const args = [path.resolve(APP_ROOT), '--profile', `test-${ROLE}`, ...(GAME_RELAY ? ['--game-relay-url', GAME_RELAY] : []), ...(WIN ? [] : ['--no-sandbox'])];
 const appLog = path.join(OUT, `${ROLE}-app.log`);
@@ -72,7 +74,11 @@ async function main(fn) {
 const W = "E.BrowserWindow.getAllWindows().find(w => w.webContents.getURL().startsWith('webhapp://webhappwindow'))";
 const page = (code) => main(`async (E) => ${W}.webContents.executeJavaScript(${JSON.stringify(code)}, true)`);
 const shot = async (name) => {
-  try { fs.writeFileSync(path.join(OUT, `${ROLE}-${name}.png`), Buffer.from(await main(`async (E) => (await ${W}.webContents.capturePage()).toPNG().toString('base64')`), 'base64')); }
+  try {
+    const { png, small } = await main(`async (E) => { const i = await ${W}.webContents.capturePage(); return { png: i.toPNG().toString('base64'), small: i.resize({ width: 960 }).toJPEG(60).toString('base64') }; }`);
+    fs.writeFileSync(path.join(OUT, `${ROLE}-${name}.png`), Buffer.from(png, 'base64'));
+    console.log(`PICTURE ${ROLE}-${name} ${small}`); // readable where only the log can be fetched
+  }
   catch (e) { log(`(no picture ${name}: ${e.message})`); }
 };
 

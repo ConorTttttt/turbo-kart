@@ -1,67 +1,69 @@
 // On Linux: prepares what a Windows build needs and must not rebuild (owner
 // decision D2: a rebuilt DNA could get another hash, i.e. another network).
 //
-//   node scripts/prepare-windows-inputs.mjs [<path to the .deb>]    (yarn prepare:win-inputs)
+//   TURBO_KART_GAME_DIR=<game at the pinned commit> node scripts/prepare-windows-inputs.mjs
 //
-// 1. takes the Linux .deb pinned in windows-release-inputs.json (downloaded
-//    unless a path is given) and refuses any other sha256;
-// 2. copies its hApps, DNA hashes and game UI into windows-inputs/, unchanged;
-//    the DNA hashes must equal this tree's expected-dna-hashes.json;
+// 1. checks release-happs/ (the hApps and DNA hashes of the Linux release named
+//    in windows-release-inputs.json, byte for byte) against its pins and against
+//    this tree's expected DNA hashes;
+// 2. packs the game UI with the Linux build's own code (pack-ui.mjs): the result
+//    must have the digest of that release's UI;
 // 3. generates the Rust licence inventory for the Windows target;
-// 4. writes windows-inputs/inputs.json: sha256/size of each of those files,
-//    which the Windows build and the install check compare against.
-// A new release only needs `source_release` changed.
+// 4. writes windows-inputs/, with the digests of everything in inputs.json, which
+//    the Windows build and the install check compare against.
+//
+// A new release: copy its five files into release-happs/, run with --pin (after
+// checking the release's own SHA256SUMS), and set `source_release`.
 import fs from 'fs';
-import os from 'os';
 import path from 'path';
-import { execFileSync } from 'child_process';
 import { collectLicenses } from './licenses.mjs';
+import { packUi } from './pack-ui.mjs';
 import { vendorThree } from './vendor-three.mjs';
-import { APP_DIR, INPUTS_DIR, LICENCE_INPUTS, RELEASE, requireDnaHashes, requireFile, requireInputs, sha256, sha256File, step, uiDigest } from './windows-common.mjs';
+import { APP_DIR, INPUTS_DIR, LICENCE_INPUTS, RELEASE, requireFile, requireInputs, sha256, sha256File, step, uiDigest } from './windows-common.mjs';
 
-if (process.platform !== 'linux') throw new Error('prepare-windows-inputs runs on Linux (it unpacks a .deb)');
+if (process.platform !== 'linux') throw new Error('prepare-windows-inputs runs on Linux, like the release build');
 const tag = 'prepare-win';
-const src = RELEASE.source_release;
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tk-win-inputs-'));
-try {
-  let deb = process.argv[2];
-  if (!deb) {
-    deb = path.join(tmp, 'source.deb');
-    step(tag, `downloading ${src.url}`);
-    execFileSync('curl', ['-fsSL', '--retry', '4', '-o', deb, src.url], { stdio: 'inherit' });
-  }
-  requireFile(deb, src.sha256, undefined, `Linux release ${src.version}`);
-  const x = path.join(tmp, 'x');
-  execFileSync('dpkg-deb', ['-x', deb, x]);
-  const res = path.join(x, 'opt', 'Turbo Kart Rally', 'resources', 'app.asar.unpacked', 'resources');
+const REPO = path.resolve(APP_DIR, '../..');
+const HAPPS = path.join(APP_DIR, 'release-happs');
+const pin = process.argv.includes('--pin');
+fs.rmSync(INPUTS_DIR, { recursive: true, force: true });
+fs.mkdirSync(path.join(INPUTS_DIR, 'licenses'), { recursive: true });
 
-  fs.rmSync(INPUTS_DIR, { recursive: true, force: true });
-  fs.mkdirSync(path.join(INPUTS_DIR, 'licenses'), { recursive: true });
-  const names = ['gaming_platform.happ', 'kangaroo.happ', 'expected-dna-hashes.json'];
-  for (const f of names) fs.copyFileSync(path.join(res, f), path.join(INPUTS_DIR, f));
-  fs.cpSync(path.join(res, 'ui'), path.join(INPUTS_DIR, 'ui'), { recursive: true });
-  const dna_hashes = JSON.parse(fs.readFileSync(path.join(APP_DIR, 'expected-dna-hashes.json'), 'utf-8'));
-  requireDnaHashes(path.join(INPUTS_DIR, 'expected-dna-hashes.json'), dna_hashes);
-
-  const { files, counts } = collectLicenses({ appDir: APP_DIR, repo: path.resolve(APP_DIR, '../..'), vendor: await vendorThree(), target: RELEASE.licence_target });
-  const licences = {};
-  for (const f of LICENCE_INPUTS) {
-    const bytes = files.get(`licenses/${f}`);
-    fs.writeFileSync(path.join(INPUTS_DIR, 'licenses', f), bytes);
-    licences[f] = sha256(bytes);
-  }
-
-  const ui = path.join(INPUTS_DIR, 'ui');
-  fs.writeFileSync(path.join(INPUTS_DIR, 'inputs.json'), JSON.stringify({
-    comment: 'Written by scripts/prepare-windows-inputs.mjs; do not edit.',
-    source_release: src,
-    dna_hashes,
-    files: Object.fromEntries(names.map((f) => [f, { sha256: sha256File(path.join(INPUTS_DIR, f)), size: fs.statSync(path.join(INPUTS_DIR, f)).size }])),
-    ui: { ...uiDigest(ui), LICENSE: sha256File(path.join(ui, 'LICENSE')), NOTICE: sha256File(path.join(ui, 'NOTICE')) },
-    licences: { ...licences, rust_crates: counts.crates },
-  }, null, 2) + '\n');
-  requireInputs();
-  step(tag, `windows-inputs/ written from ${src.version}: ${counts.crates} Rust crates for ${RELEASE.licence_target}`);
-} finally {
-  fs.rmSync(tmp, { recursive: true, force: true });
+for (const [f, want] of Object.entries(RELEASE.files)) {
+  const file = path.join(HAPPS, f);
+  if (pin) RELEASE.files[f] = { sha256: sha256File(file), size: fs.statSync(file).size };
+  else requireFile(file, want.sha256, want.size, `${f} of release ${RELEASE.source_release.version}`);
+  fs.copyFileSync(file, path.join(INPUTS_DIR, f));
 }
+
+const uiDir = path.join(INPUTS_DIR, 'ui');
+const { packed } = await packUi({ appDir: APP_DIR, repo: REPO, gameDir: path.resolve(process.env.TURBO_KART_GAME_DIR ?? path.join(REPO, '../turbo-kart-rally-main')), step: (m) => step(tag, m) });
+for (const [rel, bytes] of packed) {
+  fs.mkdirSync(path.dirname(path.join(uiDir, rel)), { recursive: true });
+  fs.writeFileSync(path.join(uiDir, rel), bytes);
+}
+const ui = uiDigest(uiDir);
+if (pin) {
+  RELEASE.ui = ui;
+  fs.writeFileSync(path.join(APP_DIR, 'windows-release-inputs.json'), JSON.stringify(RELEASE, null, 2) + '\n');
+} else if (ui.files !== RELEASE.ui.files || ui.digest !== RELEASE.ui.digest) {
+  throw new Error(`the game UI is ${ui.files} files, ${ui.digest}; release ${RELEASE.source_release.version} has ${RELEASE.ui.files}, ${RELEASE.ui.digest}. Is the game at commit ${RELEASE.source_release.game_commit}, and are this tree's crates and npm packages the release's?`);
+}
+
+const { files, counts } = collectLicenses({ appDir: APP_DIR, repo: REPO, vendor: await vendorThree(), target: RELEASE.licence_target });
+const licences = { rust_crates: counts.crates };
+for (const f of LICENCE_INPUTS) {
+  const bytes = files.get(`licenses/${f}`);
+  fs.writeFileSync(path.join(INPUTS_DIR, 'licenses', f), bytes);
+  licences[f] = sha256(bytes);
+}
+fs.writeFileSync(path.join(INPUTS_DIR, 'inputs.json'), JSON.stringify({
+  comment: 'Written by scripts/prepare-windows-inputs.mjs; do not edit.',
+  source_release: RELEASE.source_release,
+  dna_hashes: JSON.parse(fs.readFileSync(path.join(INPUTS_DIR, 'expected-dna-hashes.json'), 'utf-8')),
+  files: RELEASE.files,
+  ui: { ...ui, LICENSE: sha256(packed.get('LICENSE')), NOTICE: sha256(packed.get('NOTICE')) },
+  licences,
+}, null, 2) + '\n');
+requireInputs();
+step(tag, `windows-inputs/ written from release ${RELEASE.source_release.version}: ${counts.crates} Rust crates for ${RELEASE.licence_target}`);

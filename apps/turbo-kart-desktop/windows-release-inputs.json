@@ -1,14 +1,47 @@
 {
-  "comment": "Owner decision D2: the hApps and game UI of the Windows app are the bytes of this Linux release, never rebuilt on Windows. scripts/prepare-windows-inputs.mjs (Linux) unpacks it; scripts/build-windows.mjs (Windows) refuses anything that differs.",
+  "comment": "Owner decision D2: the hApps of the Windows app are this Linux release's bytes, never rebuilt on Windows (release-happs/). The game UI is packed again on Linux from the same game commit and must have the same digest. scripts/prepare-windows-inputs.mjs checks all of it; scripts/build-windows.mjs refuses anything that differs.",
   "source_release": {
-    "version": "0.5.0",
-    "url": "https://github.com/ConorTttttt/turbo-kart/releases/download/v0.5.0/dev.holochain-moq.turbo-kart_0.5.0_amd64.deb",
-    "sha256": "d99e1cb3e70fe35c6a2591fa76c28727ba123348044057155b069921dc3347bc"
+    "version": "0.5.1",
+    "deb_sha256": "e9c20b3ee9031c5ee1d8f45d2d09ddb5d105d72b0151e234721cffedf89ff766",
+    "commit": "6a6389eb",
+    "game_commit": "16cb44e"
   },
   "licence_target": "x86_64-pc-windows-msvc",
   "native_binaries": {
     "comment": "Downloaded by scripts/fetch-binaries.js and checked against kangaroo.config.ts; these equal the 'digest' GitHub publishes for the holochain-0.7.0 release assets (checked 2026-10-12). Upstream ships them unsigned and dynamically linked to VCRUNTIME140.dll.",
-    "holochain-x86_64-pc-windows-msvc.exe": { "sha256": "5d9bd8cf28c45645158d56198cfec38d04ac4cf620ba89ca37db2f7c46d7b3d2", "size": 47912448 },
-    "lair-keystore-x86_64-pc-windows-msvc.exe": { "sha256": "2c1fded6eb7c6ec4b3d033c6a310d7c2cc916d6e0ac10c2f71047ebb6b623f6b", "size": 10379264 }
+    "holochain-x86_64-pc-windows-msvc.exe": {
+      "sha256": "5d9bd8cf28c45645158d56198cfec38d04ac4cf620ba89ca37db2f7c46d7b3d2",
+      "size": 47912448
+    },
+    "lair-keystore-x86_64-pc-windows-msvc.exe": {
+      "sha256": "2c1fded6eb7c6ec4b3d033c6a310d7c2cc916d6e0ac10c2f71047ebb6b623f6b",
+      "size": 10379264
+    }
+  },
+  "files": {
+    "gaming_platform.happ": {
+      "sha256": "fac463a6361ae029fd697bedd6286d1c9a571169b6246ab954f441298963de84",
+      "size": 1049493
+    },
+    "kangaroo.happ": {
+      "sha256": "83cc7813874015e81b57dd53a9224b0ecb03c25c9611fba5c1b3c0cb35990663",
+      "size": 1107139
+    },
+    "race_results.happ": {
+      "sha256": "2478e78cee1abebd4180dbfddb5444082ae6e2102bb1d7863fafb5ed277e3516",
+      "size": 817734
+    },
+    "expected-dna-hashes.json": {
+      "sha256": "31252388f555a2dcd9828d95a3bbf891e00a14139d154d7d1b7610bb5b35769b",
+      "size": 155
+    },
+    "expected-results-dna-hash.json": {
+      "sha256": "70efb9ad13dd1b5f339c4161558c1b2a8ff5cb01bcc2a3b785dfab42f70a9faf",
+      "size": 78
+    }
+  },
+  "ui": {
+    "files": 115,
+    "digest": "d9d3859cf7bebc1481b3a8a04c87c01b952fbf7274956765093021bd3ee46dc7"
   }
 }

@@ -53,6 +53,8 @@ yarn test:e5            # real multiplayer UI, browser regression and screenshot
 yarn test:e61           # immutable race admission through the real UI
 yarn test:e62           # authenticated native mesh + bounded binary diagnostic IPC
 yarn test:e4            # build, then 10 two-desktop lobby cycles over a local Holochain network
+node scripts/e68-online-features-test.mjs   # two desktops: names, automatic start, obstacles,
+                        # saved and signed results, Lap Records, Race again (E4_SOFTWARE_GL=1 without a graphics card)
 yarn build:linux        # build + dist/dev.holochain-moq.turbo-kart_<version>_amd64.deb
 # sidecar protocol tests, from the repo root:
 cargo test -p turbo-kart-sidecar
@@ -76,9 +78,19 @@ Changing `appId` in `kangaroo.config.ts` renames the binaries Kangaroo looks for
 6. write `pouch/turbo_kart.webhapp`, `resources/gaming_platform.happ` and
    `resources/expected-dna-hashes.json`.
 
+The signed-results network (`race_results.happ`) is packed as well. Its hash has its own file,
+`expected-results-dna-hash.json`, because the app runs without that network. The first
+`yarn pack:happs` writes the file; commit it from the release machine (the wasm embeds build
+paths, so another machine founds a different network). Later builds must match it.
+
 `yarn pouch:unpack` (run by `dev` and `build`) then unpacks the webhapp into
 `resources/ui/` and `resources/kangaroo.happ` (the `turbo_kart` hApp). The output is
 byte-reproducible: two runs gave the same `turbo_kart.webhapp` sha256.
+
+The zome wasm embeds build paths, so another computer gets other DNA hashes from the same
+source. To build for the existing networks there, set `TURBO_KART_PUBLISHED_HAPPS` to the
+`resources/` folder of an unpacked published `.deb`: the integrity zomes are taken from it
+(0.5.1 was built this way from 0.5.0). Use 0.5.1 or newer, which also has `race_results.happ`.
 
 At runtime, after installing, main reads the cells' DNA hashes again and refuses to
 continue if they differ from `expected-dna-hashes.json`.

@@ -74,7 +74,7 @@ const ALLOWED_DELETIONS = {
   'unpack-pouch.js': 1, // resources/ui, regenerated from the verified webhapp
   'pack-happs.mjs': 3, // .happs scratch, resources/licenses and pouch/*.webhapp, all regenerated (Linux only)
   'build-windows.mjs': 2, // generated resources/{ui,licenses,bins,hApps}, replaced from verified inputs
-  'prepare-windows-inputs.mjs': 2, // its own mkdtemp .deb extraction; windows-inputs/, regenerated and re-verified
+  'prepare-windows-inputs.mjs': 1, // windows-inputs/, regenerated and re-verified
 };
 test('no harness deletes test-results, profiles or other evidence beyond the reviewed cases', () => {
   const scripts = path.join(APP_DIR, 'scripts');

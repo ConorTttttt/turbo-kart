@@ -2,9 +2,6 @@
 # See apps/turbo-kart-desktop/spikes/cross-os/README.md. Ships nothing.
 name: cross-os spike
 on:
-  push:
-    branches: [claude/project-thread-jvv6ej]
-    paths: ['.github/workflows/cross-os.yml', 'apps/turbo-kart-desktop/spikes/cross-os/**', 'apps/turbo-kart-desktop/sidecar/**', 'apps/turbo-kart-desktop/src/main/kartNet/**', 'apps/turbo-kart-desktop/scripts/build-sidecar.mjs']
   workflow_dispatch:
 permissions:
   contents: read

@@ -77,7 +77,7 @@ step(tag, `verifying windows-inputs/ (from Linux release ${RELEASE.source_releas
 requireInputs();
 const PINS = inputs();
 for (const stale of ['ui', 'licenses', 'bins']) fs.rmSync(path.join(RES, stale), { recursive: true, force: true });
-for (const f of ['kangaroo.happ', 'gaming_platform.happ', 'expected-dna-hashes.json']) fs.rmSync(path.join(RES, f), { force: true });
+for (const f of Object.keys(PINS.files)) fs.rmSync(path.join(RES, f), { force: true });
 fs.mkdirSync(RES, { recursive: true });
 for (const f of Object.keys(PINS.files)) fs.copyFileSync(path.join(INPUTS_DIR, f), path.join(RES, f));
 fs.cpSync(path.join(INPUTS_DIR, 'ui'), path.join(RES, 'ui'), { recursive: true });

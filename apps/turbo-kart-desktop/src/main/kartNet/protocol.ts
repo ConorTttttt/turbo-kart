@@ -30,6 +30,7 @@ export const COMMANDS = [
   'result_checks',
   'lap_board',
   'driver_results',
+  'race_signatures',
 ] as const;
 export type CommandName = (typeof COMMANDS)[number];
 
