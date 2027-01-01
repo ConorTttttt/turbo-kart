@@ -8,7 +8,7 @@
 //! provisioned app credentials, not from an admin port.
 
 use async_trait::async_trait;
-use holochain_moq_hdk_bridge::{HolochainPeerDirectory, ZomeCaller};
+use holochain_moq_hdk_bridge::{call_zome, HolochainPeerDirectory, ZomeCaller};
 use holochain_moq_kart_net::{KartNet, LobbyEvent, NetStatus};
 use serde_json::Value;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -37,6 +37,8 @@ pub struct Parts {
     pub directory: HolochainPeerDirectory,
     pub endpoint: Option<Arc<iroh::Endpoint>>,
     pub kart: Arc<dyn ZomeCaller>,
+    /// The signed-results network, when its app is installed.
+    pub results: Option<Arc<dyn ZomeCaller>>,
     pub zome_calls: Arc<std::sync::atomic::AtomicU64>,
     /// E6.INTERNET network mode (relay + timing tier); `Lan` unless opted in.
     pub mode: crate::netmode::NetMode,
@@ -51,9 +53,9 @@ pub struct NetSlot {
     generation: std::sync::atomic::AtomicU32,
     /// The last race this player left before its result was saved.
     ended: tokio::sync::Mutex<Option<crate::result::Ended>>,
-    /// The last saved result: (race id, result id). Held across the write, so
+    /// The last saved result: (race id, the whole answer). Held across the write, so
     /// two requests for one race cannot both write it.
-    saved: tokio::sync::Mutex<Option<(String, String)>>,
+    saved: tokio::sync::Mutex<Option<(String, Value)>>,
 }
 
 impl NetSlot {
@@ -99,13 +101,29 @@ impl NetSlot {
         };
         let result = ended.result(best_lap_ms)?;
         let mut saved = self.saved.lock().await;
-        if let Some((race, id)) = saved.as_ref() {
-            if *race == result.race_id { return Ok(serde_json::json!({ "result_id": id })); }
+        if let Some((race, answer)) = saved.as_ref() {
+            if *race == result.race_id { return Ok(answer.clone()); }
         }
         let race = result.race_id.clone();
         let id = self.net()?.result_save(result).await?;
-        *saved = Some((race, id.clone()));
-        Ok(serde_json::json!({ "result_id": id }))
+        // The signature is extra: without it the result is still saved, and asking again tries again.
+        let signed = match (&self.parts.results, &ended.sheet) {
+            (Some(results), Some(sheet)) => match call_zome::<_, holo_hash::EntryHash>(results.as_ref(), "sign_race_sheet", sheet).await {
+                Ok(_) => Some(true),
+                Err(e) => { eprintln!("kart-net-sidecar: the finishing order was not signed: {e}"); Some(false) }
+            },
+            _ => None,
+        };
+        let answer = serde_json::json!({ "result_id": id, "lobby_id": ended.lobby, "signed": signed });
+        if signed != Some(false) { *saved = Some((race, answer.clone())); }
+        Ok(answer)
+    }
+    /// Reads allowed beside a completed race (its results screen), never during one.
+    async fn nothing_raced(&self) -> Result<(), IpcError> {
+        match self.session.lock().await.as_ref() {
+            Some(s) if !crate::result::Ended::of(s).is_ok_and(|e| e.completed) => Err(IpcError::new(IpcErrorCode::Busy, "the race is still running")),
+            _ => Ok(()),
+        }
     }
     fn disconnected(&self) -> Value { serde_json::json!({"state":"disconnected","realtime_active":false,"zome_calls":self.parts.zome_calls.load(Ordering::Relaxed)}) }
     fn net(&self) -> Result<&KartNet, IpcError> {
@@ -144,11 +162,16 @@ impl Backend for NetSlot {
                 return Ok((s.status(self.parts.zome_calls.load(Ordering::Relaxed)),None));
             },
             Command::ResultSave { best_lap_ms } => return Ok((self.save_result(*best_lap_ms).await?, None)),
+            Command::RaceSignatures { lobbies } => {
+                self.nothing_raced().await?;
+                let races = match &self.parts.results {
+                    Some(r) => call_zome::<_, Vec<holochain_moq_kart_records::RaceSignatures>>(r.as_ref(), "get_race_signatures", lobbies).await.map_err(control_plane)?,
+                    None => Vec::new(),
+                };
+                return Ok((serde_json::json!({ "races": races }), None));
+            },
             Command::ResultChecks { result_id } => {
-                // Allowed beside a completed race (its results screen), never during one.
-                if let Some(s) = self.session.lock().await.as_ref() {
-                    if !crate::result::Ended::of(s).is_ok_and(|e| e.completed) { return Err(IpcError::new(IpcErrorCode::Busy, "the race is still running")); }
-                }
+                self.nothing_raced().await?;
                 return Ok((json(self.net()?.result_checks(result_id).await?)?, None));
             },
             Command::SessionStartNow => {
@@ -215,7 +238,7 @@ impl Backend for NetSlot {
                 let events = fresh.load(Ordering::SeqCst).then(|| net.lobby_events());
                 return Ok((json(status)?, events));
             }
-            Command::SessionStart { .. } | Command::SessionStatus | Command::SessionStop | Command::SessionReady | Command::SessionStartNow | Command::ResultSave { .. } | Command::ResultChecks { .. } => unreachable!(),
+            Command::SessionStart { .. } | Command::SessionStatus | Command::SessionStop | Command::SessionReady | Command::SessionStartNow | Command::ResultSave { .. } | Command::ResultChecks { .. } | Command::RaceSignatures { .. } => unreachable!(),
             Command::RaceStart { lobby_id } => json(self.net()?.race_start(&lobby_id).await?)?,
             Command::RaceGet { lobby_id } => json(self.net()?.race_get(&lobby_id).await?)?,
             Command::LobbyCreate(r) => json(self.net()?.lobby_create(r).await?)?,

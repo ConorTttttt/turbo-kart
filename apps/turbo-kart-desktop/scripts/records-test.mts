@@ -1,10 +1,12 @@
-// Saved results on real Holochain: two players, two conductors, the app's own sidecar host.
+// Saved and signed results on real Holochain: three players, three conductors, the app's own
+// sidecar host. Carol has no signed-results app, like a 0.5.0 player.
 // No Electron and no internet: Holochain's bootstrap server runs here too.
 //
-//   BOOTSTRAP_SRV=<kitsune2-bootstrap-srv> HAPPS=<dir> [NEW_HAPPS=<dir>] [SIDECAR=<file>] \
+//   BOOTSTRAP_SRV=<kitsune2-bootstrap-srv> HAPPS=<dir> RESULTS_HAPP=<file> [NEW_HAPPS=<dir>] [SIDECAR=<file>] \
 //     node --import tsx scripts/records-test.mts
 //
 // HAPPS holds gaming_platform.happ and kangaroo.happ (the published 0.5.0 package has them).
+// RESULTS_HAPP is race_results.happ.
 // With NEW_HAPPS (gaming_directory.happ, turbo_kart.happ) each player is first upgraded the
 // way the app does it at start, so this also shows an upgraded 0.5.0 player on the old network.
 import { spawn, ChildProcess } from 'node:child_process';
@@ -14,13 +16,14 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
-import { AdminWebsocket, encodeHashToBase64 } from '@holochain/client';
+import { AdminWebsocket, AppWebsocket, encodeHashToBase64 } from '@holochain/client';
 import { SidecarHost } from '../src/main/kartNet/host';
-import { provisionSidecar } from '../src/main/kartNet/provision';
+import { provisionSidecar, RESULTS_APP_ID } from '../src/main/kartNet/provision';
 import { updateCoordinators } from '../src/main/coordinatorUpdate';
 
 const need = (k: string) => process.env[k] ?? (() => { throw new Error(`${k} is not set`); })();
 const HAPPS = path.resolve(need('HAPPS')), NEW = process.env.NEW_HAPPS && path.resolve(process.env.NEW_HAPPS);
+const RESULTS = path.resolve(need('RESULTS_HAPP'));
 const GAME = path.resolve(process.env.TURBO_KART_GAME_DIR ?? '../../../turbo-kart-rally-main');
 const { encodeProgress, standingsOrder, STATE, STATUS, Q } = await import(path.join(GAME, 'src/progress.js'));
 const bins = path.resolve('resources/bins');
@@ -76,6 +79,10 @@ async function player(name: string, bootstrap: string) {
     if (NEW) assert.deepEqual(await updateCoordinators(admin, app, path.join(NEW, fresh), path.join(dir, 'applied.json')), [role]);
     dna[role] = encodeHashToBase64((app.cell_info[role][0] as any).value.cell_id[0]);
   }
+  if (name !== 'carol') {
+    await admin.installApp({ agent_key: agent, installed_app_id: RESULTS_APP_ID, source: { type: 'path', value: RESULTS } });
+    await admin.enableApp({ installed_app_id: RESULTS_APP_ID });
+  }
   const host = new SidecarHost({
     binary: SIDECAR, runtimeDir: path.join(dir, 'run'), binaryEnabled: true, requestTimeoutMs: 60_000, log: (l) => { if (process.env.VERBOSE) console.log(name, l); },
     provision: (key) => provisionSidecar(admin, key, path.join(dir, 'endpoint.key')),
@@ -85,33 +92,34 @@ async function player(name: string, bootstrap: string) {
   await until(`${name} sidecar`, 60_000, async () => { await host.start(); return true; });
   const call = (c: any, a: Record<string, unknown> = {}) => host.request(c, a) as Promise<any>;
   await until(`${name} net_init`, 60_000, () => call('net_init'));
-  return { name, host, call, me: encodeHashToBase64(agent), dna };
+  return { name, host, call, admin, me: encodeHashToBase64(agent), dna };
 }
 
 async function main() {
   const listen = await start(path.resolve(need('BOOTSTRAP_SRV')), ['--listen', '127.0.0.1:0'], root, (l) => l.match(/#kitsune2_bootstrap_srv#listening#([^#]+)#/)?.[1]);
-  const [a, b] = await Promise.all(['alice', 'bob'].map((n) => player(n, `http://${listen}`)));
+  const [a, b, c] = await Promise.all(['alice', 'bob', 'carol'].map((n) => player(n, `http://${listen}`)));
   const expected = path.join(HAPPS, 'expected-dna-hashes.json');
   if (fs.existsSync(expected)) assert.deepEqual(a.dna, JSON.parse(fs.readFileSync(expected, 'utf-8')));
-  assert.deepEqual(a.dna, b.dna);
-  pass('both players are on the same network', a.dna);
+  assert.deepEqual(a.dna, b.dna); assert.deepEqual(a.dna, c.dna);
+  pass('all players are on the same network', a.dna);
 
-  const lobby = (await a.call('lobby_create', { name: 'Records', capacity: 2, track_id: TRACK, class: '100cc', laps: 1, character_id: 'rex', invite_code: null, relay_urls: [] })).lobby_id;
+  const lobby = (await a.call('lobby_create', { name: 'Records', capacity: 3, track_id: TRACK, class: '100cc', laps: 1, character_id: 'rex', invite_code: null, relay_urls: [] })).lobby_id;
   await until('bob joins', 90_000, () => b.call('lobby_join', { lobby_id: lobby, character_id: 'zippy', invite_code: null }), 1000);
-  await until('alice sees bob', 60_000, async () => (await a.call('lobby_get', { lobby_id: lobby })).members.length === 2);
+  await until('carol joins', 90_000, () => c.call('lobby_join', { lobby_id: lobby, character_id: 'rex', invite_code: null }), 1000);
+  await until('alice sees both', 60_000, async () => (await a.call('lobby_get', { lobby_id: lobby })).members.length === 3);
   await until('race start', 60_000, () => a.call('race_start', { lobby_id: lobby }), 1000);
-  await until('bob sees the race', 60_000, async () => (await b.call('race_get', { lobby_id: lobby })).race);
-  await Promise.all([a, b].map((p) => until(`${p.name} enters`, 30_000, () => p.call('session_start', { lobby_id: lobby }), 1000)));
+  for (const p of [b, c]) await until(`${p.name} sees the race`, 60_000, async () => (await p.call('race_get', { lobby_id: lobby })).race);
+  await Promise.all([a, b, c].map((p) => until(`${p.name} enters`, 30_000, () => p.call('session_start', { lobby_id: lobby }), 1000)));
   const st = await until('connected', 40_000, async () => { const s = await a.call('session_status'); return s.state === 'connected' && s; });
-  await Promise.all([a, b].map((p) => p.call('session_ready')));
+  await Promise.all([a, b, c].map((p) => p.call('session_ready')));
   await until('GO', 60_000, async () => { const t = (await a.call('session_status')).race.start_in_ms; return t != null && t < 0; }, 100);
   const go = Date.now();
-  pass('both players are racing');
+  pass('all players are racing');
 
-  const members: string[] = st.members.map((m: any) => m.agent), ia = members.indexOf(a.me), ib = members.indexOf(b.me);
+  const members: string[] = st.members.map((m: any) => m.agent), ia = members.indexOf(a.me), ib = members.indexOf(b.me), ic = members.indexOf(c.me);
   let seq = 0;
   const progress = (status: number, raceMs: number, set: Record<number, object>) => {
-    const racers = Array.from({ length: 8 }, (_, i) => ({ index: i, kind: i < 2 ? 0 : 1, laps: 0, checkpoint: 0, place: 0, state: STATE.RACING, progress: 60_000 - i * 1000, lapMs: 0, finishMs: 0, ...(i in set ? set[i] : status === STATUS.COMPLETED ? { state: STATE.DNF } : {}) }));
+    const racers = Array.from({ length: 8 }, (_, i) => ({ index: i, kind: i < 3 ? 0 : 1, laps: 0, checkpoint: 0, place: 0, state: STATE.RACING, progress: 60_000 - i * 1000, lapMs: 0, finishMs: 0, ...(i in set ? set[i] : status === STATUS.COMPLETED ? { state: STATE.DNF } : {}) }));
     standingsOrder(racers).forEach((i: number, p: number) => { racers[i].place = p + 1; });
     const f = Buffer.alloc(56);
     f.write('TKR2'); f[4] = 1; f[5] = 6; f.writeUInt32BE(++seq, 8); f.writeUInt32BE(st.generation, 12); f.write(st.race_id, 24, 'ascii');
@@ -124,38 +132,69 @@ async function main() {
 
   await sleep(Math.max(0, 6500 - (Date.now() - go)));
   const fin = (ms: number) => ({ laps: 1, state: STATE.FINISHED, progress: 2 * Q, lapMs: ms, finishMs: ms });
-  progress(STATUS.COMPLETED, 6400, { [ia]: fin(6200), [ib]: fin(5900) });
+  progress(STATUS.COMPLETED, 6400, { [ia]: fin(6200), [ib]: fin(5900), [ic]: fin(6300) });
   await until('completed', 5000, async () => (await a.call('session_status')).race.progress?.status === STATUS.COMPLETED);
   await assert.rejects(a.call('result_save', { best_lap_ms: 5100_0 }), { code: 'invalid_input' });
-  const saved = (await a.call('result_save', { best_lap_ms: 6200 })).result_id;
+  const { result_id: saved, signed, lobby_id } = await a.call('result_save', { best_lap_ms: 6200 });
+  assert.deepEqual([signed, lobby_id], [true, lobby]);
   assert.equal((await a.call('result_save', { best_lap_ms: 6200 })).result_id, saved);
   pass('alice saves her result once, from the results screen', saved);
 
   await until('bob completed', 5000, async () => (await b.call('session_status')).race.progress?.status === STATUS.COMPLETED);
   await b.call('session_stop');
-  await b.call('result_save', { best_lap_ms: 5900 });
+  assert.equal((await b.call('result_save', { best_lap_ms: 5900 })).signed, true);
   pass('bob saves his after leaving the race');
+
+  await until('carol completed', 5000, async () => (await c.call('session_status')).race.progress?.status === STATUS.COMPLETED);
+  assert.equal((await c.call('result_save', { best_lap_ms: null })).signed, null);
+  assert.deepEqual((await c.call('race_signatures', { lobbies: [lobby] })).races, []);
+  pass('carol, without the signed-results app, races and saves as before');
 
   // Beside the still open session, as the results screen does.
   const t = Date.now();
   const checks = await until('a check from another computer', 60_000, async () => { const c = await a.call('result_checks', { result_id: saved }); return c.validators > 0 && c; });
-  assert.equal(checks.validators, 1);
-  pass('bob\'s computer checked alice\'s result', { afterMs: Date.now() - t });
+  assert.ok(checks.validators <= 2);
+  pass('another computer checked alice\'s result', { afterMs: Date.now() - t });
+
+  for (const p of [a, b]) {
+    const races = await until(`${p.name} sees both signatures`, 60_000, async () => { const r = await p.call('race_signatures', { lobbies: [lobby] }); return r.races[0]?.sheets[0]?.signed_by.length === 2 && r.races; });
+    assert.equal(races.length, 1); assert.equal(races[0].sheets.length, 1);
+    const { sheet, signed_by } = races[0].sheets[0];
+    assert.deepEqual([...signed_by].sort(), [a.me, b.me].sort());
+    assert.deepEqual(sheet, { lobby, race_id: st.race_id, track_id: TRACK, class: '100cc', laps: 1, rows: [
+      { place: 1, player: b.me, character_id: 'zippy', finish_ms: 5900 }, { place: 2, player: a.me, character_id: 'rex', finish_ms: 6200 }, { place: 3, player: c.me, character_id: 'rex', finish_ms: 6300 }] });
+  }
+  pass('both read one finishing order, signed by two of the three players', { afterMs: Date.now() - t });
+
+  // Straight to the zome, past the sidecar's checks: the network's own rules refuse a forgery.
+  {
+    const { port } = await a.admin.attachAppInterface({ allowed_origins: 'forge' });
+    const { token } = await a.admin.issueAppAuthenticationToken({ installed_app_id: RESULTS_APP_ID });
+    const ws = await AppWebsocket.connect({ url: new URL(`ws://127.0.0.1:${port}`), token, wsClientOptions: { origin: 'forge' } });
+    await a.admin.authorizeSigningCredentials((ws.cachedAppInfo!.cell_info.race_results[0] as any).value.cell_id);
+    const sign = (sheet: unknown) => ws.callZome({ role_name: 'race_results', zome_name: 'race_results', fn_name: 'sign_race_sheet', payload: sheet });
+    const other = { lobby: saved, race_id: 'x', track_id: TRACK, class: '100cc', laps: 1 };
+    const row = (place: number, player: string) => ({ place, player, character_id: 'rex', finish_ms: 6000 });
+    await assert.rejects(sign({ ...other, rows: [row(1, b.me), row(2, c.me)] }), /did not race/);
+    await assert.rejects(sign({ ...other, rows: [row(2, a.me), row(1, b.me)] }), /order of place/);
+  }
+  pass('a player who was not in a race cannot sign it');
 
   await a.call('session_stop');
   for (const p of [a, b]) {
-    const laps = await until(`${p.name} board`, 60_000, async () => { const r = await p.call('lap_board', { track_id: TRACK, class: '100cc', limit: 20 }); return r.laps.length === 2 && r.laps; });
+    const laps = await until(`${p.name} board`, 60_000, async () => { const r = await p.call('lap_board', { track_id: TRACK, class: '100cc', limit: 20 }); return r.laps.length === 2 && r.laps; }); // carol saved no best lap
     assert.deepEqual(laps.map((l: any) => [l.player, l.lap_ms, l.character_id]), [[b.me, 5900, 'zippy'], [a.me, 6200, 'rex']]);
     assert.deepEqual((await p.call('lap_board', { track_id: TRACK, class: '50cc', limit: 20 })).laps, []);
   }
   pass('both players read the same lap board, fastest first, per class');
 
-  for (const p of [a, b]) for (const [who, rival, place, ms, character] of [[a, b, 2, 6200, 'rex'], [b, a, 1, 5900, 'zippy']] as const) {
+  for (const p of [a, b]) for (const [who, place, ms, character] of [[a, 2, 6200, 'rex'], [b, 1, 5900, 'zippy']] as const) {
     const { results } = await p.call('driver_results', { player: who.me, limit: 50 });
     assert.equal(results.length, 1);
     const { result_id, at_ms, ...r } = results[0];
+    r.rivals.sort();
     assert.ok(result_id && at_ms > 0);
-    assert.deepEqual(r, { race_id: st.race_id, track_id: TRACK, class: '100cc', laps: 1, character_id: character, place, finish_ms: ms, best_lap_ms: ms, rivals: [rival.me] });
+    assert.deepEqual(r, { race_id: st.race_id, track_id: TRACK, class: '100cc', laps: 1, character_id: character, place, finish_ms: ms, best_lap_ms: ms, rivals: members.filter((m) => m !== who.me).sort(), lobby });
   }
   await assert.rejects(a.call('driver_results', { player: 'nobody', limit: 5 }));
   pass('each player reads the other\'s race history');

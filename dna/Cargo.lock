@@ -482,6 +482,7 @@ dependencies = [
 name = "holochain-moq-kart-records"
 version = "0.1.0"
 dependencies = [
+ "holochain-moq-race-sheet",
  "serde",
 ]
 
@@ -502,6 +503,13 @@ dependencies = [
  "serde",
  "serde_json",
  "uuid",
+]
+
+[[package]]
+name = "holochain-moq-race-sheet"
+version = "0.1.0"
+dependencies = [
+ "serde",
 ]
 
 [[package]]
@@ -850,6 +858,29 @@ name = "r-efi"
 version = "5.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "69cdb34c158ceb288df11e18b4bd39de994f6657d83847bdffdbd7f346754b0f"
+
+[[package]]
+name = "race_results"
+version = "0.1.0"
+dependencies = [
+ "hdk",
+ "holochain-moq-kart-records",
+ "holochain-moq-race-sheet",
+ "holochain_serialized_bytes",
+ "race_results_integrity",
+ "serde",
+]
+
+[[package]]
+name = "race_results_integrity"
+version = "0.1.0"
+dependencies = [
+ "hdi",
+ "holo_hash",
+ "holochain-moq-race-sheet",
+ "holochain_serialized_bytes",
+ "serde",
+]
 
 [[package]]
 name = "rmp"

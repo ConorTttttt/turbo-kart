@@ -6,4 +6,5 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+holochain-moq-race-sheet = { path = "../race-sheet" }
 serde = { workspace = true, features = ["derive"] }

@@ -20,7 +20,7 @@ import { execFileSync } from 'child_process';
 import AdmZip from 'adm-zip';
 import { collectLicenses } from './licenses.mjs';
 import { vendorThree } from './vendor-three.mjs';
-import { APP_DIR, INPUTS_DIR, PINS, requireDnaHashes, requireFile, requireInputs, requireUi, sha256, sha256File, step } from './windows-common.mjs';
+import { APP_DIR, INPUTS_DIR, PINS, RESULTS_FILES, requireResults, requireDnaHashes, requireFile, requireInputs, requireUi, sha256, sha256File, step } from './windows-common.mjs';
 
 if (process.platform === 'win32') throw new Error('prepare-windows-inputs runs on the Linux build machine');
 const tag = 'prepare-win';
@@ -32,6 +32,7 @@ requireFile(path.join(APP_DIR, 'pouch', 'turbo_kart.webhapp'), PINS.files['turbo
 requireFile(path.join(RES, 'gaming_platform.happ'), PINS.files['gaming_platform.happ'].sha256, PINS.files['gaming_platform.happ'].size);
 requireFile(path.join(RES, 'kangaroo.happ'), PINS.files['kangaroo.happ'].sha256, PINS.files['kangaroo.happ'].size);
 requireDnaHashes(path.join(RES, 'expected-dna-hashes.json'));
+requireResults(RES);
 requireDnaHashes(path.join(APP_DIR, 'expected-dna-hashes.json'));
 step(tag, `UI digest ${requireUi(path.join(RES, 'ui'))} (${PINS.ui.files} files)`);
 
@@ -67,6 +68,7 @@ for (const f of ['three.js-LICENSE.txt', 'CAL-1.0.txt', 'RUST-CRATES.txt']) {
 fs.copyFileSync(path.join(APP_DIR, 'pouch', 'turbo_kart.webhapp'), path.join(INPUTS_DIR, 'turbo_kart.webhapp'));
 fs.copyFileSync(path.join(RES, 'gaming_platform.happ'), path.join(INPUTS_DIR, 'gaming_platform.happ'));
 fs.copyFileSync(path.join(RES, 'expected-dna-hashes.json'), path.join(INPUTS_DIR, 'expected-dna-hashes.json'));
+for (const f of RESULTS_FILES) fs.copyFileSync(path.join(RES, f), path.join(INPUTS_DIR, f));
 fs.writeFileSync(path.join(INPUTS_DIR, 'README.txt'),
   'E7.WINDOWS.1 build inputs, written by scripts/prepare-windows-inputs.mjs on Linux and checked\n' +
   'against windows-release-inputs.json. Do not edit: scripts/build-windows.mjs refuses any change.\n');

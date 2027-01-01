@@ -14,6 +14,13 @@
   was on. Test with two real conductors: `yarn test:records`.
 - Driver profiles: from Lap Records, open any driver (or yourself) to see their latest online
   races, wins, podiums, best laps and the record against rivals. New call `driverResults`.
+- Results signed by rivals: when a race ends, every player's app signs the same finishing order.
+  The results screen shows how many have, and a profile marks the results rivals signed too.
+  They live on a second Holochain network (`race_results`, its own app under the same player
+  key), so the game's network is unchanged and 0.5.0 players still race; they just do not sign.
+  The app runs without it too. New call `raceSignatures`.
+  The first `yarn pack:happs` writes `expected-results-dna-hash.json`: commit it with the
+  release, because it fixes which network that is.
 - Races start by themselves: once the host starts, everyone connects without pressing
   Enter race. A player who cannot connect, or whose clock cannot be synchronised, no longer
   stops the others. The host can start without them after a few seconds (new call
