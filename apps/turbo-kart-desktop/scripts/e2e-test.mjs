@@ -547,7 +547,7 @@ try {
   await gameWindowUp();
   adminWs = await admin();
   const second = summarise(await adminWs.listApps({}));
-  const sameAfterRestart = Object.keys(second).length === 3 && second.turbo_kart_results.agent === agent && second.gaming_platform.agent === agent && second.turbo_kart.agent === agent;
+  const sameAfterRestart = Object.keys(second).length === 4 && second.turbo_kart_ghosts.agent === agent && second.turbo_kart_results.agent === agent && second.gaming_platform.agent === agent && second.turbo_kart.agent === agent;
   // E3: the previous run's sidecar ended with the app and its grant was revoked.
   const lobby1 = lid;
   await until('one sidecar running', async () => sidecarsOf(child.pid).length === 1, 30_000);

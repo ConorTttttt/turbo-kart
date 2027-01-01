@@ -93,3 +93,38 @@ pub struct RaceSignatures {
     pub lobby: String,
     pub sheets: Vec<SignedSheet>,
 }
+
+/// Most rows one `get_ghost_board` returns.
+pub const MAX_GHOST_BOARD: u32 = 50;
+
+/// `get_ghost_board`: each driver's fastest ghost on one course.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GhostBoardInput {
+    pub track_id: String,
+    pub class: String,
+    pub course_version: u16,
+    /// Only laps of this week's challenge.
+    pub week: Option<u32>,
+    pub limit: u32,
+}
+
+/// One driver's fastest ghost; its line is fetched apart (`get_ghost`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GhostRow {
+    /// The ghost's `ActionHash` (base64).
+    pub ghost_id: String,
+    /// The driver's agent key (base64), who signed it.
+    pub player: String,
+    pub character_id: String,
+    pub lap_ms: u32,
+    pub at_ms: i64,
+}
+
+/// `save_ghost`: this player's fastest ghost on the board, after the save.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GhostSaved {
+    /// False: an earlier lap was as fast, and nothing was written.
+    pub saved: bool,
+    pub ghost_id: String,
+    pub lap_ms: u32,
+}

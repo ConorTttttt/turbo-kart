@@ -120,6 +120,9 @@ Commands (the allowlist; nothing else is dispatched):
 | `lap_board` | `{"track_id", "class", "limit"}` | `{"laps": [LapRecord]}`: each driver's fastest lap, fastest first |
 | `driver_results` | `{"player", "limit"}` | `{"results": [DriverResult]}`: that driver's latest saved results with their races, newest first |
 | `race_signatures` | `{"lobbies": [lobby id]}` (at most 10) | `{"races": [RaceSignatures]}`: the finishing orders signed for each race and by whom; empty without the `race_results` app |
+| `ghost_save` | `{"track_id", "class", "course_version", "character_id", "lap_ms", "week": u32 or null, "line": base64}` | `{"saved": bool, "ghost_id", "lap_ms"}`: saves a lap and the line it was driven on (`crates/ghost-lap`) if it is this player's fastest on that board, or in that week's challenge. Refused (`invalid_input`) if the line could not have been driven in that time. This and the next two: `busy` while racing, `not_found` without the `ghost_laps` app |
+| `ghost_board` | `{"track_id", "class", "course_version", "week", "limit"}` | `{"ghosts": [GhostRow]}`: each driver's fastest, fastest first |
+| `ghost_get` | `{"ghost_id": str}` | the lap as `ghost_save` takes it |
 | `player_names` | `{agents}` | `{"names": [string or null]}`, in the order asked (at most 64) |
 
 `online_mark` / `online_count` need no `net_init`; they call the directory's

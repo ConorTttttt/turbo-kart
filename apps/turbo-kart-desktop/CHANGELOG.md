@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- Ghost races: when a race ends, the line of the player's fastest lap is saved on Holochain if it
+  beats their earlier one on that course and class. Anyone can race it later from Lap Records,
+  with nobody else online. New calls `ghostSave`, `ghostBoard`, `ghostGet`.
+- Weekly Challenge on the title screen: one course and class for everyone, worked out from the
+  date, with a board of ghosts for each week.
+- Both use a new Holochain network, `ghost_laps` (its own app, `turbo_kart_ghosts`, under the same
+  player key). Every computer that stores a ghost first checks that a kart could have driven its
+  line in its time. The other networks are unchanged, older players still race with everyone, and
+  the app runs without it. The first release build founds the network: commit the
+  `expected-ghosts-dna-hash.json` it writes.
+
 ## 0.5.1 (test version) — 2027-01-01
 
 The version stays in 0.5.x on purpose: the profile folder is named after it, so an installed

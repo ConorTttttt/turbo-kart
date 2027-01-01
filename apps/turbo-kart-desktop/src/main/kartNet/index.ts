@@ -41,6 +41,9 @@ export const KART_NET_CHANNELS: Record<string, CommandName> = {
   'kart-net:lap-board': 'lap_board',
   'kart-net:driver-results': 'driver_results',
   'kart-net:race-signatures': 'race_signatures',
+  'kart-net:ghost-save': 'ghost_save',
+  'kart-net:ghost-board': 'ghost_board',
+  'kart-net:ghost-get': 'ghost_get',
 };
 /** Main → renderer: kart-net's lobby events, nothing else. */
 export const KART_NET_EVENT_CHANNEL = 'kart-net:lobby-event';

@@ -114,3 +114,23 @@ test('results and lap boards: closed shapes and bounds', () => {
     assert.equal(code(validate('lap_board', [{ ...board, ...p }])), 'bad_request');
   }
 });
+
+test('ghosts: closed shapes and bounds', () => {
+  const board = { track_id: 'palm-cove', class: '100cc', course_version: 1, week: null, limit: 20 };
+  const { limit, ...where } = board;
+  const ghost = { ...where, character_id: 'rex', lap_ms: 30_000, line: 'AAAA' };
+  for (const week of [null, 2974]) {
+    assert.deepEqual(validate('ghost_board', [{ ...board, week }]), { ok: true, args: { ...board, week } });
+    assert.deepEqual(validate('ghost_save', [{ ...ghost, week }]), { ok: true, args: { ...ghost, week } });
+  }
+  assert.deepEqual(validate('ghost_get', ['uhCkkX']), { ok: true, args: { ghost_id: 'uhCkkX' } });
+  for (const p of [{ week: undefined }, { week: -1 }, { course_version: 65_536 }, { track_id: 'x'.repeat(33) }, { extra: 1 }]) {
+    assert.equal(code(validate('ghost_board', [{ ...board, ...p }])), 'bad_request');
+    assert.equal(code(validate('ghost_save', [{ ...ghost, ...p }])), 'bad_request');
+  }
+  assert.equal(code(validate('ghost_board', [{ ...board, limit: limit + 31 }])), 'bad_request');
+  for (const p of [{ lap_ms: 300_001 }, { line: '' }, { line: 'not base64!' }, { line: 'A'.repeat(36_013) }]) assert.equal(code(validate('ghost_save', [{ ...ghost, ...p }])), 'bad_request');
+  // The longest line there is still fits one message to the sidecar.
+  assert.ok(JSON.stringify({ ...ghost, line: 'A'.repeat(36_012) }).length < 64 * 1024 - 200);
+  assert.ok(validate('ghost_save', [{ ...ghost, line: 'A'.repeat(36_012) }]).ok);
+});

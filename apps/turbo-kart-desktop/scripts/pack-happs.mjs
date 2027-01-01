@@ -12,7 +12,8 @@
 // 5. writes pouch/turbo_kart.webhapp (Kangaroo unpacks it into resources/ui and
 //    resources/kangaroo.happ), resources/gaming_platform.happ and
 //    resources/expected-dna-hashes.json (checked again after install), and the
-//    signed-results hApp and its hash (race_results.happ, expected-results-dna-hash.json).
+//    signed-results and ghost laps hApps with their hashes (race_results.happ,
+//    expected-results-dna-hash.json; ghost_laps.happ, expected-ghosts-dna-hash.json).
 //
 // The zome wasm embeds build paths, so another checkout path or Rust version gives other DNA
 // hashes. To build for the existing networks elsewhere, set TURBO_KART_PUBLISHED_HAPPS to a
@@ -58,10 +59,12 @@ const HAPPS = [
 const GAME_FILES = ['index.html', 'src', 'LICENSE', 'NOTICE'];
 const OPTIONAL_GAME_FILES = ['assets'];
 
-// The signed-results network, a third hApp beside them (dna/race_results). Optional to
-// the app, so its hash has its own file and never stops the game's two.
-const RESULTS = { dir: 'race_results', role: 'race_results', happ: 'race_results.happ' };
-const RESULTS_HASH = path.join(APP_DIR, 'expected-results-dna-hash.json');
+// Networks of their own beside them: signed results and ghost laps. Optional to the app, so
+// each has its own hash file and never stops the game's two.
+const EXTRAS = [
+  { dir: 'race_results', role: 'race_results', happ: 'race_results.happ', hashFile: 'expected-results-dna-hash.json' },
+  { dir: 'ghost_laps', role: 'ghost_laps', happ: 'ghost_laps.happ', hashFile: 'expected-ghosts-dna-hash.json' },
+];
 
 const run = (cmd, args, opts = {}) =>
   execFileSync(cmd, args, { stdio: ['ignore', 'pipe', 'inherit'], encoding: 'utf-8', ...opts }).trim();
@@ -88,7 +91,7 @@ const PUBLISHED = process.env.TURBO_KART_PUBLISHED_HAPPS && path.resolve(process
 function usePublishedIntegrity(h, dnaPath) {
   // Kangaroo unpacks the game's own hApp as kangaroo.happ.
   const happ = path.join(PUBLISHED, h.role === 'turbo_kart' ? 'kangaroo.happ' : h.happ);
-  if (h.role === RESULTS.role && !fs.existsSync(happ)) return; // 0.5.0 and older have no such hApp
+  if (h.hashFile && !fs.existsSync(happ)) return; // that release is older than this network
   const tmp = path.join(OUT, `published-${h.dir}`);
   fs.mkdirSync(tmp);
   run('hc', ['app', 'unpack', happ, '-o', path.join(tmp, 'happ')]);
@@ -126,14 +129,17 @@ const mustMatch = (role, expected, file) => (hash) => {
 };
 const hashes = {};
 for (const h of HAPPS) hashes[h.role] = pack(h, mustMatch(h.role, EXPECTED[h.role], 'expected-dna-hashes.json'));
-if (fs.existsSync(RESULTS_HASH)) {
-  pack(RESULTS, mustMatch(RESULTS.role, JSON.parse(fs.readFileSync(RESULTS_HASH, 'utf-8'))[RESULTS.role], path.basename(RESULTS_HASH)));
-} else {
-  // The first build founds this network (the wasm embeds the build machine's paths, so the
-  // release machine must be the one that does). From then on the committed hash is checked.
-  const hash = pack(RESULTS, () => {});
-  fs.writeFileSync(RESULTS_HASH, JSON.stringify({ [RESULTS.role]: hash }, undefined, 2) + '\n');
-  step(`${RESULTS.role}: ${hash} (NEW network: commit ${path.basename(RESULTS_HASH)})`);
+for (const h of EXTRAS) {
+  const file = path.join(APP_DIR, h.hashFile);
+  if (fs.existsSync(file)) {
+    pack(h, mustMatch(h.role, JSON.parse(fs.readFileSync(file, 'utf-8'))[h.role], h.hashFile));
+  } else {
+    // The first build founds this network (the wasm embeds the build machine's paths, so the
+    // release machine must be the one that does). From then on the committed hash is checked.
+    const hash = pack(h, () => {});
+    fs.writeFileSync(file, JSON.stringify({ [h.role]: hash }, undefined, 2) + '\n');
+    step(`${h.role}: ${hash} (NEW network: commit ${h.hashFile})`);
+  }
 }
 if (Object.keys(EXPECTED).some((role) => !(role in hashes))) {
   throw new Error('expected-dna-hashes.json names a role that is not packed.');
@@ -243,8 +249,10 @@ fs.copyFileSync(webhapp, path.join(pouch, 'turbo_kart.webhapp'));
 const resources = path.join(APP_DIR, 'resources');
 fs.mkdirSync(resources, { recursive: true });
 fs.copyFileSync(path.join(OUT, 'gaming_platform.happ'), path.join(resources, 'gaming_platform.happ'));
-fs.copyFileSync(path.join(OUT, RESULTS.happ), path.join(resources, RESULTS.happ));
-fs.copyFileSync(RESULTS_HASH, path.join(resources, path.basename(RESULTS_HASH)));
+for (const h of EXTRAS) {
+  fs.copyFileSync(path.join(OUT, h.happ), path.join(resources, h.happ));
+  fs.copyFileSync(path.join(APP_DIR, h.hashFile), path.join(resources, h.hashFile));
+}
 fs.writeFileSync(
   path.join(resources, 'expected-dna-hashes.json'),
   JSON.stringify(EXPECTED, undefined, 2) + '\n'

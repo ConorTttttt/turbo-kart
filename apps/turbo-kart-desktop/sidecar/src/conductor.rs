@@ -25,6 +25,8 @@ pub const KART_ROLE: &str = "turbo_kart";
 pub const KART_ZOME: &str = "turbo_kart";
 pub const RESULTS_ROLE: &str = "race_results";
 pub const RESULTS_ZOME: &str = "race_results";
+pub const GHOSTS_ROLE: &str = "ghost_laps";
+pub const GHOSTS_ZOME: &str = "ghost_laps";
 
 /// This process's zome-call signing key.
 pub struct SigningIdentity {
@@ -117,19 +119,11 @@ pub async fn connect_with(p: &Provision, id: &SigningIdentity, mode: &crate::net
         Some(path) => Some(crate::readiness::bind_with(std::path::Path::new(path), mode.relay()).await?),
         None => None,
     };
-    // Racing works without signed results, so their app never fails the start.
-    let results: Option<Arc<dyn ZomeCaller>> = match &p.results {
-        Some(access) => match open_results(&p.origin, access, id, zome_calls.clone()).await {
-            Ok(caller) => Some(Arc::new(caller)),
-            Err(e) => {
-                eprintln!("kart-net-sidecar: no signed results: {}", e.message);
-                None
-            }
-        },
-        None => None,
-    };
+    let results = open_extra(&p.origin, p.results.as_ref(), id, zome_calls.clone(), RESULTS_ROLE, RESULTS_ZOME).await;
+    let ghosts = open_extra(&p.origin, p.ghosts.as_ref(), id, zome_calls.clone(), GHOSTS_ROLE, GHOSTS_ZOME).await;
     Ok(Parts {
         results,
+        ghosts,
         zome_calls: zome_calls.clone(),
         endpoint,
         mode: mode.clone(),
@@ -148,16 +142,27 @@ pub async fn connect_with(p: &Provision, id: &SigningIdentity, mode: &crate::net
     })
 }
 
-async fn open_results(origin: &str, access: &AppAccess, id: &SigningIdentity, zome_calls: Arc<std::sync::atomic::AtomicU64>) -> Result<AppCaller, IpcError> {
+/// An app racing works without (signed results, ghost laps): it never fails the start.
+async fn open_extra(origin: &str, access: Option<&AppAccess>, id: &SigningIdentity, zome_calls: Arc<std::sync::atomic::AtomicU64>, role: &'static str, zome: &'static str) -> Option<Arc<dyn ZomeCaller>> {
+    match open_app(origin, access?, id, zome_calls, role, zome).await {
+        Ok(caller) => Some(Arc::new(caller)),
+        Err(e) => {
+            eprintln!("kart-net-sidecar: no {role}: {}", e.message);
+            None
+        }
+    }
+}
+
+async fn open_app(origin: &str, access: &AppAccess, id: &SigningIdentity, zome_calls: Arc<std::sync::atomic::AtomicU64>, role: &'static str, zome: &'static str) -> Result<AppCaller, IpcError> {
     let signer = ClientAgentSigner::default();
     let app_ws = open(origin, access, &signer).await?;
     let secret: [u8; 64] = access.cap_secret.clone().and_then(|s| s.try_into().ok())
-        .ok_or_else(|| IpcError::new(IpcErrorCode::BadRequest, "results cap_secret must be 64 bytes"))?;
-    let cell = app_ws.cached_app_info().cell_info.get(RESULTS_ROLE)
+        .ok_or_else(|| IpcError::new(IpcErrorCode::BadRequest, format!("{role} cap_secret must be 64 bytes")))?;
+    let cell = app_ws.cached_app_info().cell_info.get(role)
         .and_then(|cells| cells.iter().find_map(|c| match c { CellInfo::Provisioned(p) => Some(p.cell_id.clone()), _ => None }))
-        .ok_or_else(|| control_plane("results app", "no race_results cell"))?;
+        .ok_or_else(|| control_plane(role, "no cell"))?;
     signer.add_credentials(cell, SigningCredentials { signing_agent_key: id.agent.clone(), keypair: id.keypair.clone(), cap_secret: secret.into() });
-    Ok(AppCaller { zome_calls, app_ws, role: RESULTS_ROLE, zome: RESULTS_ZOME })
+    Ok(AppCaller { zome_calls, app_ws, role, zome })
 }
 
 /// `ZomeCaller` over an app websocket (as hdk-bridge's, built from
