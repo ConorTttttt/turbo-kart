@@ -152,6 +152,9 @@ try {
   log('karts', JSON.stringify(moved), 'fps', fps, 'session', JSON.stringify(report.session).slice(0, 1500));
   if (moved.length < 2 || moved.some((m) => !(m.moved_m > 3))) { log('first kart', JSON.stringify(b.net.karts[0])); throw new Error('a player\'s kart did not move on this screen'); }
   pass('both players\' karts drive on this screen', { moved, fps });
+  const off = fs.readFileSync(appLog, 'utf-8').split('\n').filter((l) => / is off: /.test(l));
+  if (off.length) throw new Error(`a Holochain app beside the race is off: ${off.join(' | ').slice(0, 1000)}`);
+  pass('no Holochain app is off (results, ghost laps, player courses)');
   await sleep(HOST ? 20_000 : 5_000); // the guest leaves first
 } catch (e) {
   failed = e; log('FAIL', e.message); report.error = e.message;
