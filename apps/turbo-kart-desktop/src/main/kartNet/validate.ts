@@ -24,6 +24,12 @@ const MAX_RELAY_URL_LEN = 256;
 // dna/gaming_directory/coordinator/src/lib.rs
 const MAX_PLAYER_NAME_BYTES = 64;
 const MAX_PLAYER_NAMES = 64;
+// crates/player-course, crates/kart-records
+const MAX_COURSE_NAME_BYTES = 128;
+const MAX_COURSE_BYTES = 16 * 1024;
+const MAX_COURSE_SKIP = 100_000;
+/** Course ids are base64url entry hashes. */
+const COURSE_ID = /^uhCEk[A-Za-z0-9_-]{48}$/;
 /** Agent keys are base64url too (53 chars). */
 const AGENT = /^uhCAk[A-Za-z0-9_-]{48}$/;
 export const MAX_LIST_LIMIT = 50;
@@ -96,6 +102,10 @@ function lobbyId(v: unknown): string | KartNetError {
 function inviteCode(v: unknown): string | null | KartNetError {
   if (v === undefined || v === null) return null;
   return str(v, 'invite_code', MAX_INVITE_CODE_LEN);
+}
+
+function courseId(v: unknown): string | KartNetError {
+  return typeof v === 'string' && COURSE_ID.test(v) ? v : kartNetError('bad_request', 'not a course id');
 }
 
 /** Turns the renderer's arguments into the sidecar's `args`, or refuses them. */
@@ -174,6 +184,28 @@ export function validate(command: CommandName, input: unknown[]): Validated {
       const id = lobbyId(a);
       return isErr(id) ? bad('ghost_id must be 1..64 characters of [A-Za-z0-9_-]') : { ok: true, args: { ghost_id: id } };
     }
+    case 'course_publish': {
+      const o = closed(a, 'course', ['format', 'name', 'data'], []);
+      if (isErr(o)) return { ok: false, error: o };
+      const name = str(o.name, 'name', MAX_COURSE_NAME_BYTES);
+      const data = str(o.data, 'data', MAX_COURSE_BYTES, 2);
+      if (isErr(name)) return { ok: false, error: name };
+      if (isErr(data)) return { ok: false, error: data };
+      if (typeof o.format !== 'number' || !Number.isInteger(o.format) || o.format < 1 || o.format > 65_535) return bad('format must be an integer 1..65535');
+      return { ok: true, args: { format: o.format, name, data } };
+    }
+    case 'course_get':
+    case 'course_unlist': {
+      const id = courseId(a);
+      return isErr(id) ? { ok: false, error: id } : { ok: true, args: { course_id: id } };
+    }
+    case 'course_list': {
+      const o = closed(a, 'request', ['skip', 'limit'], []);
+      if (isErr(o)) return { ok: false, error: o };
+      const int = (v: unknown, min: number, max: number): v is number => typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max;
+      if (!int(o.skip, 0, MAX_COURSE_SKIP) || !int(o.limit, 1, MAX_LIST_LIMIT)) return bad(`limit must be 1..${MAX_LIST_LIMIT} and skip 0..${MAX_COURSE_SKIP}`);
+      return { ok: true, args: { skip: o.skip, limit: o.limit } };
+    }
     case 'player_name_set': {
       const name = str(a, 'name', MAX_PLAYER_NAME_BYTES, 0);
       return isErr(name) ? { ok: false, error: name } : { ok: true, args: { name } };
@@ -200,7 +232,7 @@ export function validate(command: CommandName, input: unknown[]): Validated {
       return isErr(id) ? { ok: false, error: id } : { ok: true, args: { lobby_id: id } };
     }
     case 'lobby_create': {
-      const o = closed(a, 'request', ['name', 'capacity', 'track_id', 'class', 'laps', 'character_id'], ['invite_code', 'relay_urls']);
+      const o = closed(a, 'request', ['name', 'capacity', 'track_id', 'class', 'laps', 'character_id'], ['invite_code', 'relay_urls', 'course_id']);
       if (isErr(o)) return { ok: false, error: o };
       const fields = {
         name: str(o.name, 'name', MAX_LOBBY_NAME_BYTES),
@@ -210,6 +242,7 @@ export function validate(command: CommandName, input: unknown[]): Validated {
         laps: u8(o.laps, 'laps'),
         character_id: str(o.character_id, 'character_id', MAX_CHARACTER_ID_LEN),
         invite_code: inviteCode(o.invite_code),
+        ...(o.course_id === undefined ? {} : { course_id: courseId(o.course_id) }),
       };
       for (const v of Object.values(fields)) if (isErr(v)) return { ok: false, error: v };
       const relays = o.relay_urls === undefined ? [] : o.relay_urls;

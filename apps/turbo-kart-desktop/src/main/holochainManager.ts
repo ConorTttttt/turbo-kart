@@ -15,6 +15,9 @@ import {
   EXPECTED_RESULTS_HASH_PATH,
   GHOSTS_APP_ID,
   GHOSTS_HAPP_PATH,
+  EXPECTED_COURSES_HASH_PATH,
+  COURSES_APP_ID,
+  COURSES_HAPP_PATH,
   HAPP_APP_ID,
   HAPP_PATH,
   KANGAROO_CONFIG,
@@ -262,13 +265,14 @@ export class HolochainManager {
     }
     await this.installExtra(RESULTS_APP_ID, RESULTS_HAPP_PATH, EXPECTED_RESULTS_HASH_PATH, byId.get(RESULTS_APP_ID), agentKey, appliedFile);
     await this.installExtra(GHOSTS_APP_ID, GHOSTS_HAPP_PATH, EXPECTED_GHOSTS_HASH_PATH, byId.get(GHOSTS_APP_ID), agentKey, appliedFile);
+    await this.installExtra(COURSES_APP_ID, COURSES_HAPP_PATH, EXPECTED_COURSES_HASH_PATH, byId.get(COURSES_APP_ID), agentKey, appliedFile);
     this.installedApps = await this.adminWebsocket.listApps({});
     this.checkDnaHashes();
     if (changed) this.kangarooEmitter.emitHappInstalled();
   }
 
   /**
-   * An app racing does not need (signed results, ghost laps), under the same
+   * An app racing does not need (signed results, ghost laps, player courses), under the same
    * agent key. Nothing here stops the start: a failure is logged and tried again
    * next time. One whose DNA is not the expected one stays disabled.
    */

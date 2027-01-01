@@ -27,6 +27,8 @@ pub const RESULTS_ROLE: &str = "race_results";
 pub const RESULTS_ZOME: &str = "race_results";
 pub const GHOSTS_ROLE: &str = "ghost_laps";
 pub const GHOSTS_ZOME: &str = "ghost_laps";
+pub const COURSES_ROLE: &str = "player_courses";
+pub const COURSES_ZOME: &str = "player_courses";
 
 /// This process's zome-call signing key.
 pub struct SigningIdentity {
@@ -121,9 +123,11 @@ pub async fn connect_with(p: &Provision, id: &SigningIdentity, mode: &crate::net
     };
     let results = open_extra(&p.origin, p.results.as_ref(), id, zome_calls.clone(), RESULTS_ROLE, RESULTS_ZOME).await;
     let ghosts = open_extra(&p.origin, p.ghosts.as_ref(), id, zome_calls.clone(), GHOSTS_ROLE, GHOSTS_ZOME).await;
+    let courses = open_extra(&p.origin, p.courses.as_ref(), id, zome_calls.clone(), COURSES_ROLE, COURSES_ZOME).await;
     Ok(Parts {
         results,
         ghosts,
+        courses,
         zome_calls: zome_calls.clone(),
         endpoint,
         mode: mode.clone(),
@@ -142,7 +146,7 @@ pub async fn connect_with(p: &Provision, id: &SigningIdentity, mode: &crate::net
     })
 }
 
-/// An app racing works without (signed results, ghost laps): it never fails the start.
+/// An app racing works without (signed results, ghost laps, player courses): it never fails the start.
 async fn open_extra(origin: &str, access: Option<&AppAccess>, id: &SigningIdentity, zome_calls: Arc<std::sync::atomic::AtomicU64>, role: &'static str, zome: &'static str) -> Option<Arc<dyn ZomeCaller>> {
     match open_app(origin, access?, id, zome_calls, role, zome).await {
         Ok(caller) => Some(Arc::new(caller)),

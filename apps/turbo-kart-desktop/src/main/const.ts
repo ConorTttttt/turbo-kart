@@ -77,7 +77,10 @@ export const EXPECTED_RESULTS_HASH_PATH = path.join(RESOURCES_DIRECTORY, 'expect
 /** Laps to race against, on a network of their own too. */
 export const GHOSTS_HAPP_PATH = path.join(RESOURCES_DIRECTORY, 'ghost_laps.happ');
 export const EXPECTED_GHOSTS_HASH_PATH = path.join(RESOURCES_DIRECTORY, 'expected-ghosts-dna-hash.json');
-export { RESULTS_APP_ID, GHOSTS_APP_ID } from './kartNet/provision';
+/** Courses players built, on a network of their own too. */
+export const COURSES_HAPP_PATH = path.join(RESOURCES_DIRECTORY, 'player_courses.happ');
+export const EXPECTED_COURSES_HASH_PATH = path.join(RESOURCES_DIRECTORY, 'expected-courses-dna-hash.json');
+export { RESULTS_APP_ID, GHOSTS_APP_ID, COURSES_APP_ID } from './kartNet/provision';
 /** `{ "<role>": "<DNA hash>" }`, written by `scripts/pack-happs.mjs`. */
 export const EXPECTED_DNA_HASHES_PATH = path.join(RESOURCES_DIRECTORY, 'expected-dna-hashes.json');
 

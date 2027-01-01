@@ -78,9 +78,10 @@ Changing `appId` in `kangaroo.config.ts` renames the binaries Kangaroo looks for
 6. write `pouch/turbo_kart.webhapp`, `resources/gaming_platform.happ` and
    `resources/expected-dna-hashes.json`.
 
-The signed-results and ghost laps networks (`race_results.happ`, `ghost_laps.happ`) are packed as
-well. Each hash has its own file, `expected-results-dna-hash.json` and
-`expected-ghosts-dna-hash.json`, because the app runs without those networks. The first
+The signed-results, ghost laps and player courses networks (`race_results.happ`,
+`ghost_laps.happ`, `player_courses.happ`) are packed as well. Each hash has its own file,
+`expected-results-dna-hash.json`, `expected-ghosts-dna-hash.json` and
+`expected-courses-dna-hash.json`, because the app runs without those networks. The first
 `yarn pack:happs` writes the file; commit it from the release machine (the wasm embeds build
 paths, so another machine founds a different network). Later builds must match it.
 
@@ -91,8 +92,8 @@ byte-reproducible: two runs gave the same `turbo_kart.webhapp` sha256.
 The zome wasm embeds build paths, so another computer gets other DNA hashes from the same
 source. To build for the existing networks there, set `TURBO_KART_PUBLISHED_HAPPS` to the
 `resources/` folder of an unpacked published `.deb`: the integrity zomes are taken from it
-(0.5.1 was built this way from 0.5.0). Use 0.5.1 or newer, which also has `race_results.happ`. A network without a hash file yet
-is founded by the build.
+(0.5.1 was built this way from 0.5.0). Use 0.5.1 or newer, which also has `race_results.happ`. A network without a
+hash file yet is founded by the build.
 
 At runtime, after installing, main reads the cells' DNA hashes again and refuses to
 continue if they differ from `expected-dna-hashes.json`.

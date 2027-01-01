@@ -4,7 +4,7 @@
 //   key, for the eleven lobby, race and result functions kart-net calls;
 // - a separate assigned directory grant for publishing presence, two
 //   read-only endpoint-binding queries, the online count and player names;
-// - when the signed-results or ghost laps app is there, a grant for its functions;
+// - when the signed-results, ghost laps or player courses app is there, a grant for its functions;
 // - one single-use, 30 s app token per app;
 // - dedicated app interfaces, each bound to one app and allowing only the
 //   sidecar origin (a browser page cannot use them), attached once and reused.
@@ -47,10 +47,14 @@ export const RESULTS_FUNCTIONS = ['sign_race_sheet', 'get_race_signatures'] as c
 /** Laps to race against: a fourth app, optional too. */
 export const GHOSTS_APP_ID = 'turbo_kart_ghosts';
 export const GHOSTS_FUNCTIONS = ['save_ghost', 'get_ghost_board', 'get_ghost'] as const;
+/** Courses players built: a fourth app, optional too. */
+export const COURSES_APP_ID = 'turbo_kart_courses';
+export const COURSES_FUNCTIONS = ['publish_course', 'unlist_course', 'list_courses', 'get_course', 'set_lobby_course', 'get_lobby_course'] as const;
 /** The apps racing works without; `key` names each in the `provision` message. */
 const EXTRA_APPS = [
   { key: 'results', appId: RESULTS_APP_ID, role: RESULTS_ROLE, functions: RESULTS_FUNCTIONS },
   { key: 'ghosts', appId: GHOSTS_APP_ID, role: 'ghost_laps', functions: GHOSTS_FUNCTIONS },
+  { key: 'courses', appId: COURSES_APP_ID, role: 'player_courses', functions: COURSES_FUNCTIONS },
 ] as const;
 export const TOKEN_EXPIRY_SECONDS = 30;
 export const CAP_GRANT_TAG = 'turbo-kart-sidecar';

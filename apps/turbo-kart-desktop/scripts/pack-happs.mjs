@@ -12,8 +12,9 @@
 // 5. writes pouch/turbo_kart.webhapp (Kangaroo unpacks it into resources/ui and
 //    resources/kangaroo.happ), resources/gaming_platform.happ and
 //    resources/expected-dna-hashes.json (checked again after install), and the
-//    signed-results and ghost laps hApps with their hashes (race_results.happ,
-//    expected-results-dna-hash.json; ghost_laps.happ, expected-ghosts-dna-hash.json).
+//    signed-results, ghost laps and player courses hApps with their hashes
+//    (race_results.happ, expected-results-dna-hash.json; ghost_laps.happ,
+//    expected-ghosts-dna-hash.json; player_courses.happ, expected-courses-dna-hash.json).
 //
 // The zome wasm embeds build paths, so another checkout path or Rust version gives other DNA
 // hashes. To build for the existing networks elsewhere, set TURBO_KART_PUBLISHED_HAPPS to a
@@ -59,11 +60,12 @@ const HAPPS = [
 const GAME_FILES = ['index.html', 'src', 'LICENSE', 'NOTICE'];
 const OPTIONAL_GAME_FILES = ['assets'];
 
-// Networks of their own beside them: signed results and ghost laps. Optional to the app, so
+// Networks of their own beside them: signed results, ghost laps and player courses. Optional to the app, so
 // each has its own hash file and never stops the game's two.
 const EXTRAS = [
   { dir: 'race_results', role: 'race_results', happ: 'race_results.happ', hashFile: 'expected-results-dna-hash.json' },
   { dir: 'ghost_laps', role: 'ghost_laps', happ: 'ghost_laps.happ', hashFile: 'expected-ghosts-dna-hash.json' },
+  { dir: 'player_courses', role: 'player_courses', happ: 'player_courses.happ', hashFile: 'expected-courses-dna-hash.json' },
 ];
 
 const run = (cmd, args, opts = {}) =>

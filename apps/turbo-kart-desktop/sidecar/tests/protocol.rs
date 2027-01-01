@@ -144,6 +144,8 @@ async fn c_malformed_requests_are_rejected_and_the_loop_survives() {
         (8, "lobby_get", json!({ "lobby_id": "x", "path": "/etc/passwd" })),
         (9, "lobby_list", json!({ "limit": "ten" })),
         (10, "lobby_create", json!({ "name": "x" })),
+        (20, "course_publish", json!({ "format": 1, "name": "x", "data": "{}", "extra": 1 })),
+        (21, "course_get", json!({})),
         (11, "lobby_create", json!({ "name": "x", "capacity": 300, "track_id": "t", "class": "c", "laps": 1, "character_id": "rex" })),
         (12, "net_init", json!({ "admin_port": 1 })),
     ] {

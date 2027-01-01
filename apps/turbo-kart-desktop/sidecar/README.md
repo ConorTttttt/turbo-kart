@@ -123,6 +123,10 @@ Commands (the allowlist; nothing else is dispatched):
 | `ghost_save` | `{"track_id", "class", "course_version", "character_id", "lap_ms", "week": u32 or null, "line": base64}` | `{"saved": bool, "ghost_id", "lap_ms"}`: saves a lap and the line it was driven on (`crates/ghost-lap`) if it is this player's fastest on that board, or in that week's challenge. Refused (`invalid_input`) if the line could not have been driven in that time. This and the next two: `busy` while racing, `not_found` without the `ghost_laps` app |
 | `ghost_board` | `{"track_id", "class", "course_version", "week", "limit"}` | `{"ghosts": [GhostRow]}`: each driver's fastest, fastest first |
 | `ghost_get` | `{"ghost_id": str}` | the lap as `ghost_save` takes it |
+| `course_publish` | `{"format": u16, "name", "data": JSON text}` | `{"course_id"}`: shares a course a player built (`crates/player-course`); the same course again keeps its id. This and the next three: `busy` while racing, `not_found` without the `player_courses` app |
+| `course_unlist` | `{"course_id"}` | `{}`: takes this player's own course off the list |
+| `course_list` | `{"skip", "limit"}` (at most 50) | `{"courses": [CourseRow]}`: shared courses, newest first |
+| `course_get` | `{"course_id"}` | the course as `course_publish` takes it |
 | `player_names` | `{agents}` | `{"names": [string or null]}`, in the order asked (at most 64) |
 
 `online_mark` / `online_count` need no `net_init`; they call the directory's
@@ -143,6 +147,16 @@ separate binary path (not implemented).
 Windows (E7.WINDOWS.1): main serves a named pipe `\\.\pipe\turbo-kart-<128-bit hex>` and
 accepts the first connection that proves the session key; `transport.rs` opens only
 that name shape. Not yet run on Windows; see `../E7-WINDOWS-1.md` §2.
+
+## Lobbies on a player's course
+
+`lobby_create` with a `course_id` opens a lobby on a course a player built (`src/courses.rs`). The
+`turbo_kart` rules only know the built-in courses, so there the lobby names `mirror-cove` and needs
+an invite code made from the course's id (and the host's own `invite_code`, if they gave one). The
+host's link in `player_courses` says which course it is. `lobby_join` makes the same code, so only
+an app that knows the course gets in. Every answer about such a lobby, and the session's status,
+carries `course_id`; lobbies also carry `course_open` (false: the host's invite code is needed).
+`result_save` then only signs the finishing order, with the course's id, and `result_id` is null.
 
 ## Tests
 

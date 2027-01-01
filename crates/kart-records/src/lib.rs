@@ -128,3 +128,47 @@ pub struct GhostSaved {
     pub ghost_id: String,
     pub lap_ms: u32,
 }
+
+/// Most courses one `list_courses` returns.
+pub const MAX_COURSES_LISTED: u32 = 50;
+
+/// `list_courses`: published courses, newest first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CourseListInput {
+    pub skip: u32,
+    pub limit: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CourseRow {
+    /// The course's entry hash: the fingerprint of its content.
+    pub id: String,
+    /// Who listed it first (agent key, base64).
+    pub author: String,
+    pub at_ms: i64,
+    /// `None`: the course itself has not arrived here yet.
+    pub format: Option<u16>,
+    pub name: Option<String>,
+}
+
+/// `set_lobby_course`: the course a lobby of the `turbo_kart` DNA races.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetLobbyCourse {
+    pub lobby: String,
+    pub course: String,
+    pub open: bool,
+}
+
+/// `get_lobby_course`. The host is who the `turbo_kart` DNA says.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LobbyHost {
+    pub lobby: String,
+    pub host: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LobbyCourse {
+    pub course: String,
+    /// Anyone may join; otherwise the host gave it an invite code.
+    pub open: bool,
+}

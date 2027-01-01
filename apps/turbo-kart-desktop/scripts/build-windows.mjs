@@ -86,7 +86,7 @@ if (process.argv.includes('--preflight')) {
 step(tag, 'verifying windows-inputs/ against windows-release-inputs.json');
 requireInputs();
 for (const stale of ['ui', 'licenses', 'bins']) fs.rmSync(path.join(RES, stale), { recursive: true, force: true });
-for (const f of ['kangaroo.happ', 'gaming_platform.happ', 'expected-dna-hashes.json', 'race_results.happ', 'expected-results-dna-hash.json']) fs.rmSync(path.join(RES, f), { force: true });
+for (const f of ['kangaroo.happ', 'gaming_platform.happ', 'expected-dna-hashes.json', 'race_results.happ', 'expected-results-dna-hash.json', 'player_courses.happ', 'expected-courses-dna-hash.json']) fs.rmSync(path.join(RES, f), { force: true });
 const pouch = path.join(APP_DIR, 'pouch');
 for (const f of fs.readdirSync(pouch)) if (f.endsWith('.webhapp')) fs.rmSync(path.join(pouch, f));
 fs.copyFileSync(path.join(INPUTS_DIR, 'turbo_kart.webhapp'), path.join(pouch, 'turbo_kart.webhapp'));

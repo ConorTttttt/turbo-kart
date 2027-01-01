@@ -38,6 +38,8 @@ dna/workdir/race_results/*.dna
 dna/workdir/race_results/*.happ
 dna/workdir/ghost_laps/*.dna
 dna/workdir/ghost_laps/*.happ
+dna/workdir/player_courses/*.dna
+dna/workdir/player_courses/*.happ
 
 # Tauri-generated ACL schemas (rebuilt by tauri-build)
 apps/turbo-kart-desktop/src-tauri/gen/
