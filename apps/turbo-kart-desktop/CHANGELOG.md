@@ -1,8 +1,15 @@
 # Changelog
 
-## Unreleased
+## 0.5.1 (test version) — 2027-01-01
+
+The version stays in 0.5.x on purpose: the profile folder is named after it, so an installed
+0.5.0 keeps its player key and history.
 
 ### Added
+- Obstacles on seven courses, also online: tides, mine carts, swinging logs, snowballs, cracking
+  ice, dust devils and snow bumps. Everyone in a race needs this version to see the same ones.
+- `TURBO_KART_PUBLISHED_HAPPS` for `yarn pack:happs`: builds for the existing networks on any
+  computer, with the integrity zomes of a published package.
 - Player names: a player picks a name in the online screens and the others see it in the
   lobby list, the room, above karts, in the standings and in the results. It is stored on
   Holochain, signed by the player who wrote it. New calls `playerNameSet` and `playerNames`.
@@ -19,8 +26,7 @@
   They live on a second Holochain network (`race_results`, its own app under the same player
   key), so the game's network is unchanged and 0.5.0 players still race; they just do not sign.
   The app runs without it too. New call `raceSignatures`.
-  The first `yarn pack:happs` writes `expected-results-dna-hash.json`: commit it with the
-  release, because it fixes which network that is.
+  This version founds that network; `expected-results-dna-hash.json` names it.
 - Races start by themselves: once the host starts, everyone connects without pressing
   Enter race. A player who cannot connect, or whose clock cannot be synchronised, no longer
   stops the others. The host can start without them after a few seconds (new call
@@ -30,6 +36,10 @@
 - Same network as 0.5.0 (no DNA change). A player with an older build shows by character name.
 - An installed profile gets the coordinator zomes its new version came with, at start. Before,
   new functions reached only fresh installs.
+
+### Fixed
+- Online play could say it was not running on a slow or busy computer's first start: the
+  networking helper waited only 10 s for the app to finish setting up Holochain. Now 75 s.
 
 ## 0.5.0 — 2026-10-16
 

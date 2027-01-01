@@ -14,6 +14,12 @@
 //    resources/expected-dna-hashes.json (checked again after install), and the
 //    signed-results hApp and its hash (race_results.happ, expected-results-dna-hash.json).
 //
+// The zome wasm embeds build paths, so another checkout path or Rust version gives other DNA
+// hashes. To build for the existing networks elsewhere, set TURBO_KART_PUBLISHED_HAPPS to a
+// folder with the .happ files of a published .deb (resources/): the integrity zomes, which
+// alone make the DNA hash, are then taken from those and only the coordinator zomes are new.
+// Use it only if no integrity code changed since that release; the hash check still applies.
+//
 // Needs cargo with the wasm32-unknown-unknown target and the `hc` CLI 0.7.
 // TURBO_KART_GAME_DIR overrides the game location (default ../../../turbo-kart-rally-main).
 import fs from 'fs';
@@ -78,6 +84,23 @@ step(`building zomes in ${DNA_DIR}`);
 fs.rmSync(OUT, { recursive: true, force: true });
 fs.mkdirSync(OUT, { recursive: true });
 
+const PUBLISHED = process.env.TURBO_KART_PUBLISHED_HAPPS && path.resolve(process.env.TURBO_KART_PUBLISHED_HAPPS);
+function usePublishedIntegrity(h, dnaPath) {
+  // Kangaroo unpacks the game's own hApp as kangaroo.happ.
+  const happ = path.join(PUBLISHED, h.role === 'turbo_kart' ? 'kangaroo.happ' : h.happ);
+  if (h.role === RESULTS.role && !fs.existsSync(happ)) return; // 0.5.0 and older have no such hApp
+  const tmp = path.join(OUT, `published-${h.dir}`);
+  fs.mkdirSync(tmp);
+  run('hc', ['app', 'unpack', happ, '-o', path.join(tmp, 'happ')]);
+  run('hc', ['dna', 'unpack', path.join(tmp, 'happ', `${h.dir}.dna`), '-o', path.join(tmp, 'old')]);
+  run('hc', ['dna', 'unpack', dnaPath, '-o', path.join(tmp, 'new')]);
+  const wasms = fs.readdirSync(path.join(tmp, 'old')).filter((f) => f.endsWith('_integrity.wasm'));
+  if (!wasms.length) throw new Error(`no integrity zome in ${happ}`);
+  for (const f of wasms) fs.copyFileSync(path.join(tmp, 'old', f), path.join(tmp, 'new', f));
+  run('hc', ['dna', 'pack', path.join(tmp, 'new'), '-o', dnaPath]);
+  step(`${h.role}: integrity zomes from ${happ}`);
+}
+
 /** Packs one DNA and its hApp into OUT; returns the DNA hash. `check` may refuse the hash first. */
 function pack(h, check) {
   const work = path.join(OUT, h.dir);
@@ -85,6 +108,7 @@ function pack(h, check) {
   const dnaName = `${h.dir}.dna`;
   const dnaPath = path.join(work, dnaName);
   run('hc', ['dna', 'pack', path.join(DNA_DIR, 'workdir', h.dir), '-o', dnaPath]);
+  if (PUBLISHED) usePublishedIntegrity(h, dnaPath);
   const hash = run('hc', ['dna', 'hash', dnaPath]).split(/\s+/).pop();
   check(hash);
   fs.copyFileSync(path.join(DNA_DIR, 'workdir', h.dir, 'happ.yaml'), path.join(work, 'happ.yaml'));
