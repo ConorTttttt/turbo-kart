@@ -1,11 +1,11 @@
-//! `kart-net-sidecar --endpoint <socket path> [--relay-url <https url>]`
+//! `kart-net-sidecar --endpoint <socket path | stdio> [--relay-url <https url>]`
 //!
 //! Without `--relay-url` the game mesh is direct-only with the 15 ms clock
 //! tier (LAN, unchanged). With it (E6.INTERNET, opt-in) the mesh may also use
 //! that TLS iroh relay and readiness accepts up to 60 ms (`netmode`).
 //!
 //! Started by Electron main only. Reads a one-line session key from stdin
-//! (never argv or environment), connects to `endpoint`, proves the key, and
+//! (never argv or environment), connects to `endpoint` (or stays on stdin/stdout), proves the key, and
 //! serves allowlisted lobby commands until main sends `shutdown` or closes
 //! the socket. Exit codes: 0 clean, 1 startup failure, 2 usage, 3 protocol.
 
