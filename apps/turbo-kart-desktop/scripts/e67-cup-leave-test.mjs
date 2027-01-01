@@ -5,7 +5,7 @@
 //   A. Alice hosts a cup with Bob. On the standings after course 1, Bob closes the app.
 //      Alice must not be stranded: course 2 starts and finishes without Bob.
 //   B. Alice hosts a new cup with Carol. On the standings after course 1, Alice (the host)
-//      closes the app. Carol must be told the cup ended and get NEW LOBBY, not a wait.
+//      closes the app. Carol becomes the host and goes on to course 2 with the computer racers.
 //
 //   E4_CONVERGENCE_MS=180000 sh scripts/with-clean-env.sh node scripts/e67-cup-leave-test.mjs
 // Evidence: test-results/e67/<run>/; profiles: .test-data/<run id>/ (scripts/test-run.mjs).
@@ -177,13 +177,13 @@ try {
   await pressRestart(carol); // Carol is ready and waiting for the host
   const aliceStopped = Date.now();
   await alice.stop();
-  const told = await until('Carol is told the host left', () => standingsText(carol), (t) => t && /THE HOST LEFT/.test(t), 60_000).then((t) => t, () => null);
-  note('B-carol-told-after-ms', String(Date.now() - aliceStopped));
-  await shot(carol, 'B-carol-host-left');
-  check('B-guest-told-cup-ended', !!told, told ? told.slice(0, 200) : 'still waiting');
-  check('B-new-lobby-offered', (await pressRestart(carol).catch((e) => String(e))) === 'NEW LOBBY');
-  const lobbies = await until('Carol back in Multiplayer', () => carol.page(`!!document.querySelector('.multiplayer-screen')`), Boolean, 60_000).then(() => true, () => false);
-  check('B-guest-can-leave-to-multiplayer', lobbies);
+  const onward = await until('Carol carries the cup on', () => net(carol), (x) => x && x.isHost && x.aiDrivers === 6 && x.goWallMs, 90_000).then(() => true, () => false);
+  note('B-carol-racing-after-ms', String(Date.now() - aliceStopped));
+  check('B-guest-takes-over-course-2', onward, 'host, 6 computer racers, past GO');
+  await finishCourse([carol], 'B course 2');
+  const standingsB = await standingsText(carol);
+  await shot(carol, 'B-carol-course-2-standings');
+  check('B-course-2-completes-under-the-new-host', /COURSE 2 \/ 3/.test(standingsB), standingsB.slice(0, 200));
   const errs = await carol.page('window.__game.errors()');
   check('no-game-errors-on-carol', errs.length === 0, JSON.stringify(errs).slice(0, 300));
 } catch (error) {

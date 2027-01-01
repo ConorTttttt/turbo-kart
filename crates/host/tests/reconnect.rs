@@ -213,6 +213,7 @@ async fn a_long_outage_migrates_and_the_returning_old_host_stays_deposed() -> Re
         failure_timeout: Duration::from_secs(1),
         succession_timeout: Duration::from_secs(3),
         join_timeout: Duration::from_secs(3),
+        isolated_timeout: None,
     };
     let mut nodes = race(3, mesh_cfg, host_cfg).await?;
     let ai = drive_ai(&nodes);

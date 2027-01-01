@@ -91,4 +91,4 @@ test-results/
 release-demo/**/*.deb
 release-demo/**/*.zip
 release-archive/**/*.deb
-windows-inputs/*.webhapp
+windows-inputs/

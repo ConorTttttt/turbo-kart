@@ -1,0 +1,17 @@
+[package]
+name = "ghost_laps"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+name = "ghost_laps"
+
+[dependencies]
+hdk = { workspace = true }
+serde = { workspace = true }
+holochain_serialized_bytes = "0.0.57"
+holochain-moq-ghost-lap = { workspace = true }
+holochain-moq-kart-records = { workspace = true }
+ghost_laps_integrity = { path = "../integrity" }

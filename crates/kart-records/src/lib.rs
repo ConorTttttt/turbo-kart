@@ -93,3 +93,82 @@ pub struct RaceSignatures {
     pub lobby: String,
     pub sheets: Vec<SignedSheet>,
 }
+
+/// Most rows one `get_ghost_board` returns.
+pub const MAX_GHOST_BOARD: u32 = 50;
+
+/// `get_ghost_board`: each driver's fastest ghost on one course.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GhostBoardInput {
+    pub track_id: String,
+    pub class: String,
+    pub course_version: u16,
+    /// Only laps of this week's challenge.
+    pub week: Option<u32>,
+    pub limit: u32,
+}
+
+/// One driver's fastest ghost; its line is fetched apart (`get_ghost`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GhostRow {
+    /// The ghost's `ActionHash` (base64).
+    pub ghost_id: String,
+    /// The driver's agent key (base64), who signed it.
+    pub player: String,
+    pub character_id: String,
+    pub lap_ms: u32,
+    pub at_ms: i64,
+}
+
+/// `save_ghost`: this player's fastest ghost on the board, after the save.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GhostSaved {
+    /// False: an earlier lap was as fast, and nothing was written.
+    pub saved: bool,
+    pub ghost_id: String,
+    pub lap_ms: u32,
+}
+
+/// Most courses one `list_courses` returns.
+pub const MAX_COURSES_LISTED: u32 = 50;
+
+/// `list_courses`: published courses, newest first.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CourseListInput {
+    pub skip: u32,
+    pub limit: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CourseRow {
+    /// The course's entry hash: the fingerprint of its content.
+    pub id: String,
+    /// Who listed it first (agent key, base64).
+    pub author: String,
+    pub at_ms: i64,
+    /// `None`: the course itself has not arrived here yet.
+    pub format: Option<u16>,
+    pub name: Option<String>,
+}
+
+/// `set_lobby_course`: the course a lobby of the `turbo_kart` DNA races.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetLobbyCourse {
+    pub lobby: String,
+    pub course: String,
+    pub open: bool,
+}
+
+/// `get_lobby_course`. The host is who the `turbo_kart` DNA says.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LobbyHost {
+    pub lobby: String,
+    pub host: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LobbyCourse {
+    pub course: String,
+    /// Anyone may join; otherwise the host gave it an invite code.
+    pub open: bool,
+}

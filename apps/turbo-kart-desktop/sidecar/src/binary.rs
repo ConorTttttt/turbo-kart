@@ -8,6 +8,8 @@ use crate::slot::NetSlot;
 pub const HEADER: usize = 56;
 pub const MAX_BODY: usize = HEADER + holochain_moq_mesh::RELIABLE_MAX_PAYLOAD;
 pub const OUTPUT_QUEUE: usize = 64;
+/// The host's own small `Latest` state (a cup's rounds and results).
+pub const HOST_LANE: u8 = 3;
 /// E6.3: the player's own WP3 kart state (`Latest` track `state`).
 pub const KART_LANE: u8 = 4;
 /// E6.4: host-owned AI kart state; `member` on a send is the AI slot (Rust checks the sender is the host).
@@ -100,6 +102,20 @@ pub fn inherited() -> std::io::Result<tokio::net::UnixStream> {
     // Called exactly once, only when trusted main provisions binary_enabled.
     let socket=unsafe { std::os::unix::net::UnixStream::from_raw_fd(3) };
     socket.set_nonblocking(true)?; tokio::net::UnixStream::from_std(socket)
+}
+
+/// Windows: the same inherited fd 3. libuv hands extra stdio handles to the
+/// child through the C runtime's inherited-handle table, and main opens this
+/// one with FILE_FLAG_OVERLAPPED (`'overlapped'` stdio), as tokio requires.
+#[cfg(windows)]
+pub fn inherited() -> std::io::Result<tokio::net::windows::named_pipe::NamedPipeClient> {
+    use std::os::windows::io::RawHandle;
+    extern "C" { fn _get_osfhandle(fd: i32) -> isize; }
+    // Called exactly once, only when trusted main provisions binary_enabled.
+    let handle=unsafe { _get_osfhandle(3) };
+    // -1: not an open descriptor; -2: open but without a handle.
+    if handle == -1 || handle == -2 { return Err(std::io::Error::new(std::io::ErrorKind::NotFound,"no inherited binary channel")); }
+    unsafe { tokio::net::windows::named_pipe::NamedPipeClient::from_raw_handle(handle as RawHandle) }
 }
 
 pub async fn serve<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(stream:S, slot:Arc<NetSlot>,

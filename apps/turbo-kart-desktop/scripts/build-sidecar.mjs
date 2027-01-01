@@ -57,7 +57,8 @@ fs.mkdirSync(path.dirname(dest), { recursive: true });
 fs.rmSync(dest, { force: true });
 fs.copyFileSync(built, dest);
 if (!WINDOWS) {
-  execFileSync('strip', ['--strip-all', dest]);
+  // Apple's strip has no --strip-all; -x removes the local symbols.
+  execFileSync('strip', [process.platform === 'darwin' ? '-x' : '--strip-all', dest]);
   fs.chmodSync(dest, 0o755);
 }
 console.log(`[build-sidecar] ${dest} (${(fs.statSync(dest).size / 1e6).toFixed(1)} MB)`);

@@ -80,7 +80,7 @@ pub async fn bind_with(path: &Path, relay: Option<&iroh::RelayUrl>) -> Result<Ar
         file.write_all(&actual.to_be_bytes()).and_then(|_| file.sync_all()).map_err(|e| fail(e.to_string()))?;
     }
     if let Some(url) = relay {
-        // Never fatal: direct paths may still work, and the relay is retried.
+        // Never fatal: the relay is retried. Others reach us once it is back.
         match tokio::time::timeout(RELAY_ONLINE_WAIT, endpoint.online()).await {
             Ok(()) => eprintln!("kart-net-sidecar: game relay {url} connected"),
             Err(_) => eprintln!("kart-net-sidecar: game relay {url} not reachable after {} s; continuing, the relay is retried in the background", RELAY_ONLINE_WAIT.as_secs()),
@@ -98,8 +98,9 @@ pub async fn publish(endpoint: &iroh::Endpoint, directory: &HolochainPeerDirecto
     publish_with(endpoint, directory, None).await
 }
 
-/// [`publish`], advertising `relay` (Internet mode) as a dial hint next to the
-/// direct addresses. Hints are not identity: the signed binding is unchanged.
+/// [`publish`], advertising `relay` (Internet mode) as the only dial hint, so
+/// no IP address is stored in the directory. Hints are not identity: the signed
+/// binding is unchanged.
 pub async fn publish_with(endpoint: &iroh::Endpoint, directory: &HolochainPeerDirectory, relay: Option<&iroh::RelayUrl>) -> Result<(), IpcError> {
     let hints = presence_hints(&endpoint.addr(), relay);
     let address = hints.to_address().map_err(|e| IpcError::new(IpcErrorCode::RaceNotReady, e.to_string()))?;
@@ -111,18 +112,16 @@ pub async fn publish_with(endpoint: &iroh::Endpoint, directory: &HolochainPeerDi
     directory.publish_signed_presence(p).await.map_err(|e| IpcError::new(IpcErrorCode::ControlPlane, e.to_string()))
 }
 
-/// The dial hints to publish. LAN mode: the direct addresses, exactly as v0.1.
-/// Internet mode: the configured relay first (published even while it is
-/// still connecting), then the direct addresses (local and, once discovered,
-/// public), capped at the presence record's limit.
+/// The dial hints to publish. The directory is public and keeps old records, so
+/// Internet mode publishes the configured relay only (even while it is still
+/// connecting), never an IP address. Players in one race still get a direct
+/// path: iroh exchanges addresses over the relayed, authenticated connection.
+/// LAN mode (`--lan`) has no relay, so the direct addresses are its only way to
+/// be reached and are published as in v0.1.
 pub fn presence_hints(addr: &iroh::EndpointAddr, relay: Option<&iroh::RelayUrl>) -> IrohHints {
-    let direct = addr.ip_addrs().map(ToString::to_string);
     match relay {
-        None => IrohHints { direct_addrs: direct.collect(), relay_urls: vec![] },
-        Some(url) => IrohHints {
-            direct_addrs: direct.take(holochain_moq_protocol::MAX_IROH_DIRECT_ADDRS).collect(),
-            relay_urls: vec![url.to_string()],
-        },
+        None => IrohHints { direct_addrs: addr.ip_addrs().map(ToString::to_string).collect(), relay_urls: vec![] },
+        Some(url) => IrohHints { direct_addrs: vec![], relay_urls: vec![url.to_string()] },
     }
 }
 
@@ -164,7 +163,7 @@ mod tests {
     }
 
     #[test]
-    fn lan_hints_are_exactly_v0_1_and_internet_hints_lead_with_the_relay() {
+    fn lan_hints_are_exactly_v0_1_and_internet_hints_have_no_ip_address() {
         let id = iroh::SecretKey::from_bytes(&[7; 32]).public();
         let mut addr = iroh::EndpointAddr::new(id);
         for i in 0..20u8 { addr = addr.with_ip_addr(std::net::SocketAddr::from(([10, 0, 0, i], 47801))); }
@@ -174,9 +173,8 @@ mod tests {
         let url: iroh::RelayUrl = "https://relay.example/".parse().unwrap();
         let inet = presence_hints(&addr, Some(&url));
         assert_eq!(inet.relay_urls, vec!["https://relay.example/".to_string()]);
-        assert_eq!(inet.direct_addrs.len(), holochain_moq_protocol::MAX_IROH_DIRECT_ADDRS);
-        let text = inet.to_address().unwrap();
-        assert!(text.starts_with("relay:https://relay.example/ ip:"), "{text}");
+        assert!(inet.direct_addrs.is_empty(), "{:?}", inet.direct_addrs);
+        assert_eq!(inet.to_address().unwrap(), "relay:https://relay.example/");
         // A relay hint alone (no direct address yet) is still a valid record.
         assert!(presence_hints(&iroh::EndpointAddr::new(id), Some(&url)).to_address().is_ok());
     }
@@ -190,8 +188,8 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    /// Relay down: startup still succeeds (bounded wait), direct paths keep
-    /// working, the status says so, and the relay hint is still published.
+    /// Relay down: startup still succeeds (bounded wait), the status says so,
+    /// and the relay hint is still published, without falling back to IPs.
     #[tokio::test]
     async fn an_unreachable_relay_is_reported_not_fatal() {
         let (path, dir) = temp_key("down");
@@ -202,7 +200,7 @@ mod tests {
         assert!(!relay_connected(&ep));
         let hints = presence_hints(&ep.addr(), Some(&url));
         assert_eq!(hints.relay_urls, vec![url.to_string()]);
-        assert!(!hints.direct_addrs.is_empty(), "direct addresses are still advertised");
+        assert!(hints.direct_addrs.is_empty(), "no IP address, even with the relay down");
         ep.close().await;
         std::fs::remove_dir_all(dir).unwrap();
     }

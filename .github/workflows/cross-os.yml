@@ -1,0 +1,93 @@
+# Spike: does one Holochain race work across Linux, Windows and macOS?
+# See apps/turbo-kart-desktop/spikes/cross-os/README.md. Ships nothing.
+name: cross-os spike
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: cross-os-${{ github.sha }}
+env:
+  CARGO_PROFILE_RELEASE_DEBUG: 'false'
+defaults:
+  run:
+    shell: bash
+    working-directory: apps/turbo-kart-desktop
+jobs:
+  happs:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Take the hApps out of the published 0.5.0 package
+        working-directory: .
+        run: |
+          curl -fsSL -o a.deb https://github.com/ConorTttttt/turbo-kart/releases/download/v0.5.0/dev.holochain-moq.turbo-kart_0.5.0_amd64.deb
+          mkdir x happs
+          dpkg-deb --fsys-tarfile a.deb | tar -x -C x --wildcards '*.happ' '*expected-dna-hashes.json'
+          find x -type f -exec cp {} happs/ \;
+          ls -l happs
+      - uses: actions/upload-artifact@v4
+        with: { name: happs, path: happs }
+  sidecar:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { peer: linux, os: ubuntu-24.04 }
+          - { peer: windows, os: windows-2022 }
+          - { peer: mac-arm, os: macos-15 }
+          - { peer: mac-intel, os: macos-15-intel }
+    name: build helper (${{ matrix.peer }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: sidecar-${{ matrix.peer }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: sidecar-${{ matrix.peer }}-${{ hashFiles('Cargo.lock') }}-
+      - name: Use the native Windows Perl for OpenSSL
+        if: runner.os == 'Windows'
+        run: echo 'OPENSSL_SRC_PERL=C:\Strawberry\perl\bin\perl.exe' >> "$GITHUB_ENV"
+      - run: node scripts/build-sidecar.mjs
+      - uses: actions/upload-artifact@v4
+        with: { name: 'sidecar-${{ matrix.peer }}', path: apps/turbo-kart-desktop/resources/bins/ }
+  race:
+    needs: [happs, sidecar]
+    if: ${{ !cancelled() && needs.happs.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { peer: linux, os: ubuntu-24.04, role: host, character: rex }
+          - { peer: windows, os: windows-2022, role: guest, character: zippy }
+          - { peer: mac-arm, os: macos-15, role: guest, character: bella }
+          - { peer: mac-intel, os: macos-15-intel, role: guest, character: blaze }
+    name: race together (${{ matrix.peer }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: npx -y yarn@1.22.22 install --frozen-lockfile --ignore-scripts
+      - run: node scripts/fetch-binaries.js
+      - uses: actions/download-artifact@v4
+        with: { name: 'sidecar-${{ matrix.peer }}', path: apps/turbo-kart-desktop/resources/bins }
+      - uses: actions/download-artifact@v4
+        with: { name: happs, path: apps/turbo-kart-desktop/spike-happs }
+      - run: chmod +x resources/bins/*
+      - name: Race
+        run: node --import tsx spikes/cross-os/peer.mts
+        env:
+          PEER: ${{ matrix.peer }}
+          ROLE: ${{ matrix.role }}
+          CHARACTER: ${{ matrix.character }}
+          SEED: ${{ github.run_id }}-${{ github.run_attempt }}
+          PLAYERS: '4'
+          HAPPS: spike-happs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'report-${{ matrix.peer }}', path: apps/turbo-kart-desktop/test-results/ }

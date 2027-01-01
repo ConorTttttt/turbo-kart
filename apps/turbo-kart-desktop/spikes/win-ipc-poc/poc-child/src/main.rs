@@ -344,7 +344,7 @@ mod win {
         let info = unsafe { GetNamedPipeInfo(h, &mut flags, &mut out_size, &mut in_size, &mut max_inst) } != 0;
         let (mut state, mut cur) = (0u32, 0u32);
         let null = std::ptr::null_mut();
-        let have_state = unsafe { GetNamedPipeHandleStateW(h, &mut state, &mut cur, null, null, null, 0) } != 0;
+        let have_state = unsafe { GetNamedPipeHandleStateW(h, &mut state, &mut cur, null, null, std::ptr::null_mut(), 0) } != 0;
         let (mut server, mut client) = (0u32, 0u32);
         let have_server = unsafe { GetNamedPipeServerProcessId(h, &mut server) } != 0;
         let have_client = unsafe { GetNamedPipeClientProcessId(h, &mut client) } != 0;
@@ -530,7 +530,7 @@ mod win {
                 while held.elapsed() < Duration::from_secs(1) {
                     let mut avail = 0u32;
                     let null = std::ptr::null_mut();
-                    if unsafe { PeekNamedPipe(h, null, 0, null, &mut avail, null) } == 0 {
+                    if unsafe { PeekNamedPipe(h, null, 0, std::ptr::null_mut(), &mut avail, std::ptr::null_mut()) } == 0 {
                         end = format!("error {}", unsafe { GetLastError() });
                         break;
                     }

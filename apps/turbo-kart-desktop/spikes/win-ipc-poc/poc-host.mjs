@@ -391,7 +391,14 @@ async function checkRace(cycles, squatMs) {
   const failures = {};
   const t0 = Date.now();
   for (let i = 0; i < cycles && Date.now() - t0 < squatMs - 1000; i++) {
-    const c = await startChild('ok');
+    let c;
+    try {
+      c = await startChild('ok');
+    } catch (e) {
+      // The squatter took the pipe before libuv's own client did: spawn() itself throws.
+      failures[e.message] = (failures[e.message] ?? 0) + 1;
+      continue;
+    }
     if (c.ready) {
       started++;
       await stopChild(c);
@@ -423,9 +430,10 @@ async function checkCrash() {
     const tk = Date.now();
     k.child.kill('SIGKILL'); // TerminateProcess on Windows
     const o = await pending;
-    crashB = { rejected: o.filter((x) => x.status === 'rejected').length, fail_latency_ms: Date.now() - tk, exit: await k.exit };
+    // A request the child answered before the kill landed is not lost; none may stay pending.
+    crashB = { rejected: o.filter((x) => x.status === 'rejected').length, answered: o.filter((x) => x.status === 'fulfilled').length, fail_latency_ms: Date.now() - tk, exit: await k.exit };
   }
-  record('7', 'sidecar crash: pending requests fail promptly, no process left', failed >= 5 && crashA.fail_latency_ms < 2000 && crashA.gone && crashB.rejected === 2 && crashB.fail_latency_ms < 2000, {
+  record('7', 'sidecar crash: pending requests fail promptly, no process left', failed >= 5 && crashA.fail_latency_ms < 2000 && crashA.gone && crashB.rejected + crashB.answered === 2 && crashB.exit?.signal === 'SIGKILL' && crashB.fail_latency_ms < 2000, {
     abort_after_3rd_request: crashA, external_kill: crashB,
   });
 }

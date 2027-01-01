@@ -1,4 +1,4 @@
-// Electron side of kart-net: twenty-one fixed control channels, lobby events,
+// Electron side of kart-net: twenty-five fixed control channels, lobby events,
 // one bounded binary diagnostic channel, and the sidecar lifecycle.
 // The renderer never chooses what runs: the binary path, its arguments and
 // the conductor credentials are all decided here.
@@ -43,6 +43,13 @@ export const KART_NET_CHANNELS: Record<string, CommandName> = {
   'kart-net:lap-board': 'lap_board',
   'kart-net:driver-results': 'driver_results',
   'kart-net:race-signatures': 'race_signatures',
+  'kart-net:ghost-save': 'ghost_save',
+  'kart-net:ghost-board': 'ghost_board',
+  'kart-net:ghost-get': 'ghost_get',
+  'kart-net:course-publish': 'course_publish',
+  'kart-net:course-unlist': 'course_unlist',
+  'kart-net:course-list': 'course_list',
+  'kart-net:course-get': 'course_get',
 };
 /** Main → renderer: kart-net's lobby events, nothing else. */
 export const KART_NET_EVENT_CHANNEL = 'kart-net:lobby-event';
@@ -170,6 +177,9 @@ export function registerKartNetIpc(getGameWindow: () => BrowserWindow | null | u
   }
 }
 
+const START_RETRIES = 4;
+const START_RETRY_MS = 5_000;
+
 /**
  * Starts the sidecar once Kangaroo's conductor runs and both hApps are
  * installed. Idempotent: one sidecar per app run.
@@ -199,7 +209,16 @@ export function startKartNet(admin: AdminWebsocket, binaryArgs?: string[]): Prom
     setInterval(mark, ONLINE_MARK_MS).unref();
     HOST.on('status', (status) => { if (status === 'ready') mark(); });
   }
-  return HOST.start();
+  // A busy first start can outlast one attempt. Without a retry online play would stay off
+  // until the player opened Multiplayer. Each attempt is bounded by the host.
+  const host = HOST;
+  const attempt = (left: number): Promise<void> =>
+    host.start().catch(async (e) => {
+      if (left === 0 || host.status === 'stopping' || host.status === 'stopped') throw e;
+      await new Promise((r) => setTimeout(r, START_RETRY_MS));
+      return attempt(left - 1);
+    });
+  return attempt(START_RETRIES);
 }
 
 export async function stopKartNet(): Promise<void> {

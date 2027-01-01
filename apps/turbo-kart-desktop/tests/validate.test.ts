@@ -122,3 +122,42 @@ test('results and lap boards: closed shapes and bounds', () => {
     assert.equal(code(validate('lap_board', [{ ...board, ...p }])), 'bad_request');
   }
 });
+
+test('ghosts: closed shapes and bounds', () => {
+  const board = { track_id: 'palm-cove', class: '100cc', course_version: 1, week: null, limit: 20 };
+  const { limit, ...where } = board;
+  const ghost = { ...where, character_id: 'rex', lap_ms: 30_000, line: 'AAAA' };
+  for (const week of [null, 2974]) {
+    assert.deepEqual(validate('ghost_board', [{ ...board, week }]), { ok: true, args: { ...board, week } });
+    assert.deepEqual(validate('ghost_save', [{ ...ghost, week }]), { ok: true, args: { ...ghost, week } });
+  }
+  assert.deepEqual(validate('ghost_get', ['uhCkkX']), { ok: true, args: { ghost_id: 'uhCkkX' } });
+  for (const p of [{ week: undefined }, { week: -1 }, { course_version: 65_536 }, { track_id: 'x'.repeat(33) }, { extra: 1 }]) {
+    assert.equal(code(validate('ghost_board', [{ ...board, ...p }])), 'bad_request');
+    assert.equal(code(validate('ghost_save', [{ ...ghost, ...p }])), 'bad_request');
+  }
+  assert.equal(code(validate('ghost_board', [{ ...board, limit: limit + 31 }])), 'bad_request');
+  for (const p of [{ lap_ms: 300_001 }, { line: '' }, { line: 'not base64!' }, { line: 'A'.repeat(36_013) }]) assert.equal(code(validate('ghost_save', [{ ...ghost, ...p }])), 'bad_request');
+  // The longest line there is still fits one message to the sidecar.
+  assert.ok(JSON.stringify({ ...ghost, line: 'A'.repeat(36_012) }).length < 64 * 1024 - 200);
+  assert.ok(validate('ghost_save', [{ ...ghost, line: 'A'.repeat(36_012) }]).ok);
+});
+
+test('player courses: closed shapes and bounds', () => {
+  const id = `uhCEk${'a'.repeat(48)}`;
+  const course = { format: 1, name: 'Loop', data: '{}' };
+  assert.deepEqual(validate('course_publish', [course]), { ok: true, args: course });
+  assert.deepEqual(validate('course_list', [{ skip: 0, limit: 50 }]), { ok: true, args: { skip: 0, limit: 50 } });
+  for (const c of ['course_get', 'course_unlist'] as const) {
+    assert.deepEqual(validate(c, [id]), { ok: true, args: { course_id: id } });
+    for (const v of [undefined, '', `${id}x`, id.replace('E', 'C'), 5]) assert.equal(code(validate(c, [v])), 'bad_request');
+  }
+  for (const p of [{ format: 0 }, { format: 1.5 }, { name: '' }, { data: 'x'.repeat(16_385) }, { data: {} }, { extra: 1 }]) assert.equal(code(validate('course_publish', [{ ...course, ...p }])), 'bad_request');
+  for (const p of [{ skip: -1 }, { limit: 51 }, { limit: 0 }]) assert.equal(code(validate('course_list', [{ skip: 0, limit: 5, ...p }])), 'bad_request');
+  // A course of the largest size, all of it escaped, still fits one message to the sidecar.
+  assert.ok(JSON.stringify({ ...course, data: '"'.repeat(16_384) }).length < 64 * 1024 - 200);
+  const lobby = { name: 'L', capacity: 2, track_id: 'mirror-cove', class: '100cc', laps: 1, character_id: 'rex' };
+  assert.equal((validate('lobby_create', [{ ...lobby, course_id: id }]) as any).args.course_id, id);
+  assert.ok(!('course_id' in (validate('lobby_create', [lobby]) as any).args));
+  assert.equal(code(validate('lobby_create', [{ ...lobby, course_id: 'palm-cove' }])), 'bad_request');
+});

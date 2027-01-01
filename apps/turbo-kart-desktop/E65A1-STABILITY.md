@@ -108,7 +108,7 @@ A covered window gets almost no frames, and a minimized or hidden window gets no
 - **A suspended process.** If the OS suspends the process (sleep, SIGSTOP, a debugger), nothing runs. On resume, the pump drops the gap rather than replaying it.
 - **What peers see.** Peers see the host's AI and progress stop and show the standings as STALE. The race clock keeps running, so the host's karts resume where they were.
 - **An unreachable peer.** A peer whose process is suspended long enough to fail its realtime session is interrupted (E6.4 policy).
-- **No migration.** There is no host migration (E6.6).
+- **No migration.** There is no host migration (E6.6; added since: the game's `docs/HOST-MIGRATION.md`).
 
 ## 4. Second lobby after a peer sidecar crash (Issue C)
 

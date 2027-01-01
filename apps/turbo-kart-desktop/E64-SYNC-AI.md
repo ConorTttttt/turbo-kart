@@ -380,7 +380,7 @@ earlier `e64` attempts listed in §6 and §16.
   two of three runs, longer than the 6 s lead. It then fails clearly rather than
   recovering; making it dependable means faster session re-establishment or a longer lead.
   (Most of the time is sidecar restart, WP6 reconnect, then readiness.)
-- **No migration.** A host sidecar crash ends the race (before GO) or freezes AI (after
+- **No migration** (added since: the game's `docs/HOST-MIGRATION.md`). A host sidecar crash ends the race (before GO) or freezes AI (after
   GO). WP5 migration is E6.6.
 - **No new clock after a peer restart.** A recovered peer keeps its renderer's GO
   estimate; WP4's responder cannot serve a restarted peer within the same mesh session.

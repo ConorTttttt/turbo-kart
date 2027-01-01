@@ -65,6 +65,14 @@ pub struct HostConfig {
     /// timeout applies instead of `failure_timeout`, so setup delay is never
     /// mistaken for a dead host.
     pub join_timeout: Duration,
+    /// Hold elections while nothing arrives from any other member either: then
+    /// this peer's own network is the likelier fault, and claiming authority
+    /// would take it from a healthy host once the network is back. The election
+    /// runs anyway after this long (two `failure_timeout`s when the host is the
+    /// only other member left). `None`: never hold. Needs members that send to
+    /// each other steadily, as racing players do. Also elects at once, without
+    /// waiting for `failure_timeout`, when the host closes its session for good.
+    pub isolated_timeout: Option<Duration>,
 }
 
 impl Default for HostConfig {
@@ -76,6 +84,7 @@ impl Default for HostConfig {
             failure_timeout: Duration::from_secs(2),
             succession_timeout: Duration::from_secs(5),
             join_timeout: Duration::from_secs(5),
+            isolated_timeout: None,
         }
     }
 }
@@ -195,6 +204,8 @@ struct St {
     hb_seq: u32,
     paused: bool,
     view_exclude: BTreeSet<AgentPubKeyB64>,
+    /// Per member: packets received so far, and when that last grew.
+    heard: HashMap<AgentPubKeyB64, (u64, Instant)>,
 }
 
 struct Shared<T: MeshTransport> {
@@ -257,6 +268,7 @@ impl<T: MeshTransport> HostSession<T> {
                 hb_seq: 0,
                 paused: false,
                 view_exclude: BTreeSet::new(),
+                heard: HashMap::new(),
             }),
             events,
             ai_updates,
@@ -406,6 +418,15 @@ impl<T: MeshTransport> HostSession<T> {
         Ok(())
     }
 
+    /// These members are not taking part (the race started without them):
+    /// they are never elected and their claims are refused.
+    pub fn exclude(&self, agents: &[AgentPubKeyB64]) {
+        let mut st = self.shared.st.lock().unwrap();
+        for a in agents {
+            st.auth.mark_failed(a);
+        }
+    }
+
     /// Stop all tasks (heartbeats, watchdog, subscriptions).
     pub fn shutdown(&self) {
         for t in self.shared.tasks.lock().unwrap().drain(..) {
@@ -500,8 +521,56 @@ impl<T: MeshTransport> Shared<T> {
             .peers()
             .into_iter()
             .filter(|p| p.connected && !st.view_exclude.contains(&p.agent))
+            .filter(|p| self.cfg.isolated_timeout.is_none() || self.heard(st, &p.agent))
             .map(|p| p.agent)
             .collect()
+    }
+
+    /// Did anything arrive from `agent` within the failure timeout?
+    fn heard(&self, st: &St, agent: &str) -> bool {
+        st.heard
+            .get(agent)
+            .is_none_or(|(_, at)| at.elapsed() < self.cfg.failure_timeout)
+    }
+
+    /// How long the host must have been silent before an election. With
+    /// `isolated_timeout`, nothing at all once its session is closed for good
+    /// (it left the race).
+    fn silence_limit(&self, st: &mut St, now: Instant) -> Duration {
+        use holochain_moq_mesh::PeerState::{GaveUp, Left, Unreachable};
+        let gone = |s| matches!(s, GaveUp | Left | Unreachable);
+        let host = st.auth.current().host.clone();
+        let peers = self.mesh.peers();
+        for p in &peers {
+            let n = p.counters.map_or(0, |c| c.rx_packets);
+            let e = st.heard.entry(p.agent.clone()).or_insert((n, now));
+            if e.0 != n {
+                *e = (n, now);
+            }
+        }
+        let base = if st.heard_current {
+            self.cfg.failure_timeout
+        } else {
+            self.cfg.join_timeout
+        };
+        let Some(isolated) = self.cfg.isolated_timeout else {
+            return base;
+        };
+        if peers.iter().any(|p| p.agent == host && gone(p.state)) {
+            return Duration::ZERO;
+        }
+        let mut others = peers
+            .iter()
+            .filter(|p| p.agent != host && !gone(p.state) && !st.auth.has_failed(&p.agent))
+            .peekable();
+        if others.peek().is_none() {
+            return base.max(self.cfg.failure_timeout * 2);
+        }
+        if others.any(|p| p.connected && self.heard(st, &p.agent)) {
+            base
+        } else {
+            base.max(isolated)
+        }
     }
 
     /// Become host for `authority`: AI publishers, heartbeat track, events.
@@ -836,6 +905,7 @@ impl<T: MeshTransport> Shared<T> {
             tokio::time::sleep(tick).await;
             let now = Instant::now();
             let mut st = self.st.lock().unwrap();
+            let limit = self.silence_limit(&mut st, now);
             if st.auth.is_host() {
                 continue;
             }
@@ -849,11 +919,6 @@ impl<T: MeshTransport> Shared<T> {
                 st.pending = None;
             } else {
                 let silent = now.duration_since(st.last_heartbeat);
-                let limit = if st.heard_current {
-                    self.cfg.failure_timeout
-                } else {
-                    self.cfg.join_timeout
-                };
                 if silent < limit {
                     continue;
                 }

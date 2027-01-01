@@ -1,0 +1,18 @@
+# The player courses hApp: only the player_courses DNA, installed under the same
+# agent key as gaming_platform, turbo_kart and race_results.
+---
+manifest_version: "0"
+name: player_courses
+description: Turbo Kart Rally courses built by players
+roles:
+  - name: player_courses
+    provisioning:
+      strategy: create
+      deferred: false
+    dna:
+      path: ./player_courses.dna
+      modifiers:
+        network_seed: ~
+        properties: ~
+      installed_hash: ~
+      clone_limit: 0
