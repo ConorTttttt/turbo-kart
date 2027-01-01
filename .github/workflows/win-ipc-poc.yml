@@ -1,0 +1,35 @@
+# Runs the Windows private-connection proof of concept
+# (apps/turbo-kart-desktop/spikes/win-ipc-poc/README.md, automated checks).
+name: windows connection security
+on:
+  push:
+    branches: [claude/project-thread-jvv6ej]
+    paths: ['.github/workflows/win-ipc-poc.yml', 'apps/turbo-kart-desktop/spikes/win-ipc-poc/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  poc:
+    strategy:
+      fail-fast: false
+      matrix: { os: [windows-2022, windows-2025] }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run: { shell: bash, working-directory: apps/turbo-kart-desktop }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: npx -y yarn@1.22.22 install --frozen-lockfile --ignore-scripts
+      - run: node node_modules/electron/install.js
+      - run: cargo build --release --locked
+        working-directory: apps/turbo-kart-desktop/spikes/win-ipc-poc/poc-child
+      - name: Automated checks
+        run: ELECTRON_RUN_AS_NODE=1 ./node_modules/electron/dist/electron.exe spikes/win-ipc-poc/poc-host.mjs run
+      - name: Summary
+        if: always()
+        run: cat test-results/win-ipc-poc/*/SUMMARY.md test-results/win-ipc-poc/*/SECRETS-CHECK.json; cat test-results/win-ipc-poc/*/RESULTS.json | head -c 60000
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'ipc-poc-${{ matrix.os }}', path: apps/turbo-kart-desktop/test-results/ }
