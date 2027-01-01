@@ -180,6 +180,51 @@ pub struct LobbyIdArgs {
     pub lobby_id: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlayerNameArgs {
+    pub name: String,
+}
+
+/// The one thing the renderer adds to a saved result; the sidecar takes the
+/// rest from the race itself and checks this against it (`result.rs`).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ResultSaveArgs {
+    #[serde(default)]
+    pub best_lap_ms: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ResultIdArgs {
+    pub result_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LapBoardArgs {
+    pub track_id: String,
+    pub class: String,
+    pub limit: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DriverResultsArgs {
+    pub player: String,
+    pub limit: u32,
+}
+
+/// Most agents one `player_names` may ask about (the DNA's own limit).
+pub const MAX_PLAYER_NAMES: usize = 64;
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentsArgs {
+    pub agents: Vec<String>,
+}
+
 /// `CreateLobbyRequest` with unknown fields refused.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -222,13 +267,27 @@ pub enum Command {
     SessionStop,
     /// E6.4: the renderer's race scene is loaded (readiness for the start schedule).
     SessionReady,
+    /// Host: start without the players who are not ready yet.
+    SessionStartNow,
     /// Count this player as online (main's timer only; not a renderer channel).
     OnlineMark,
     /// How many other players are online.
     OnlineCount,
+    /// The name other players see for this one (empty: none).
+    PlayerNameSet { name: String },
+    /// The names of these agents.
+    PlayerNames { agents: Vec<String> },
+    /// Save this player's result of the race that just ended.
+    ResultSave { best_lap_ms: Option<u32> },
+    /// How many other computers have checked a saved result.
+    ResultChecks { result_id: String },
+    /// Each driver's fastest lap on a course.
+    LapBoard { track_id: String, class: String, limit: u32 },
+    /// One driver's latest saved results.
+    DriverResults { player: String, limit: u32 },
 }
 
-pub const COMMANDS: [&str; 14] = [
+pub const COMMANDS: [&str; 21] = [
     "net_init",
     "lobby_create",
     "lobby_list",
@@ -241,8 +300,15 @@ pub const COMMANDS: [&str; 14] = [
     "session_status",
     "session_stop",
     "session_ready",
+    "session_start_now",
     "online_mark",
     "online_count",
+    "player_name_set",
+    "player_names",
+    "result_save",
+    "result_checks",
+    "lap_board",
+    "driver_results",
 ];
 
 impl Command {
@@ -296,8 +362,27 @@ impl Command {
             "session_status" => { typed::<Empty>(command,args)?; Self::SessionStatus },
             "session_stop" => { typed::<Empty>(command,args)?; Self::SessionStop },
             "session_ready" => { typed::<Empty>(command,args)?; Self::SessionReady },
+            "session_start_now" => { typed::<Empty>(command,args)?; Self::SessionStartNow },
             "online_mark" => { typed::<Empty>(command,args)?; Self::OnlineMark },
             "online_count" => { typed::<Empty>(command,args)?; Self::OnlineCount },
+            "player_name_set" => Self::PlayerNameSet { name: typed::<PlayerNameArgs>(command, args)?.name },
+            "player_names" => {
+                let agents = typed::<AgentsArgs>(command, args)?.agents;
+                if agents.len() > MAX_PLAYER_NAMES {
+                    return Err(IpcError::new(IpcErrorCode::BadRequest, format!("{command}: at most {MAX_PLAYER_NAMES} agents")));
+                }
+                Self::PlayerNames { agents }
+            }
+            "result_save" => Self::ResultSave { best_lap_ms: typed::<ResultSaveArgs>(command, args)?.best_lap_ms },
+            "result_checks" => Self::ResultChecks { result_id: typed::<ResultIdArgs>(command, args)?.result_id },
+            "lap_board" => {
+                let a: LapBoardArgs = typed(command, args)?;
+                Self::LapBoard { track_id: a.track_id, class: a.class, limit: a.limit.min(MAX_LIST_LIMIT) }
+            }
+            "driver_results" => {
+                let a: DriverResultsArgs = typed(command, args)?;
+                Self::DriverResults { player: a.player, limit: a.limit.min(MAX_LIST_LIMIT) }
+            }
             "race_start" => Self::RaceStart { lobby_id: typed::<LobbyIdArgs>(command, args)?.lobby_id },
             "race_get" => Self::RaceGet { lobby_id: typed::<LobbyIdArgs>(command, args)?.lobby_id },
             "lobby_leave" => Self::LobbyLeave {

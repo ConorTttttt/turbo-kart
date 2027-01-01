@@ -1,5 +1,5 @@
 // Game window preload (WP10 E3): `window.kartNet`, the game's only door to
-// the network control plane. Thirteen controls, a fixed binary-channel opener,
+// the network control plane. Nineteen controls, a fixed binary-channel opener,
 // and one event subscription;
 // no Node, filesystem, shell, generic IPC, Holochain token or zome call.
 // Arguments are checked again in main (src/main/kartNet/validate.ts).
@@ -52,8 +52,24 @@ contextBridge.exposeInMainWorld(
     sessionStop: () => call('kart-net:session-stop'),
     /** E6.4: this race scene is loaded; the host may schedule the shared start. */
     sessionReady: () => call('kart-net:session-ready'),
+    sessionStartNow: () => call('kart-net:session-start-now'),
     /** -> { online } other players seen in the last 2-4 minutes (approximate) */
     onlineCount: () => call('kart-net:online-count'),
+    /** The name other players see for this one (at most 16 characters; '' removes it). */
+    playerNameSet: (name: string) => call('kart-net:player-name-set', name),
+    /** agents (at most 64) -> { names: (string | null)[] } in the same order */
+    playerNames: (agents: string[]) => call('kart-net:player-names', agents),
+    /**
+     * Save this player's result of the online race that just ended; asking again is safe.
+     * bestLapMs: integer or null -> { result_id }
+     */
+    resultSave: (bestLapMs: number | null) => call('kart-net:result-save', bestLapMs),
+    /** -> { validators }: other players' computers that have checked a saved result */
+    resultChecks: (resultId: string) => call('kart-net:result-checks', resultId),
+    /** { track_id, class, limit } -> { laps: LapRecord[] }: each driver's fastest, fastest first */
+    lapBoard: (request: unknown) => call('kart-net:lap-board', request),
+    /** { player, limit } -> { results: DriverResult[] }: a driver's latest saved results, newest first */
+    driverResults: (request: unknown) => call('kart-net:driver-results', request),
     openTestChannel: () => { ipcRenderer.send('kart-net:binary-open'); },
     raceStart: (lobbyId: string) => call('kart-net:race-start', lobbyId),
     raceGet: (lobbyId: string) => call('kart-net:race-get', lobbyId),

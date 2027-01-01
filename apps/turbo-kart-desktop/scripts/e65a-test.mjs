@@ -104,7 +104,7 @@ async function newRace(alice, bob, n, laps = LAPS) {
     // E6.INTERNET.2: NEW LOBBY on the results screen already opened Multiplayer.
     if (await d.page(`!!document.querySelector('.multiplayer-screen.active [data-action=create]')`)) continue;
     if ((await gameState(d)) !== 'title') { await d.page(`window.__game.goToTitle(); true`); await until(`${d.name} title`, () => gameState(d), (s) => s === 'title', 30_000); }
-    await click(d, '[data-action=multiplayer]'); await waitText(d, 'lobbies');
+    await click(d, '[data-action=multiplayer]'); await d.page(`document.body.dataset.entry = 'manual'; true`); await waitText(d, 'lobbies');
   }
   await act(alice, '.multiplayer-screen [data-action=create]');
   await fields(alice, { name: `E65A-${run}-${n}`, capacity: '2', class: '100cc', laps: String(laps), character_id: 'rex' });
@@ -236,7 +236,7 @@ try {
   await setAutopilot(alice, true); await setAutopilot(bob, true);
   const samples = [];
   const hudChecks = { pairs: 0, equal: 0, local: 0, localOk: 0 };
-  let hidden = null, firstLap = null, mid = null, stall = null;
+  let hidden = null, firstLap = null, mid = null, stall = null, racing = null;
   const deadline = Date.now() + Number(LAPS) * 95_000 + 200_000;
   for (;;) {
     const [a, b] = await Promise.all([prog(alice), prog(bob)]);
@@ -247,6 +247,8 @@ try {
     }
     if (a && b && a.seq === b.seq && a.inFrame && b.inFrame) { hudChecks.pairs++; if (a.hud.standings === b.hud.standings && a.order === b.order && a.laps === b.laps) hudChecks.equal++; }
     if (!firstLap && b && /[1-9]/.test(b.laps)) { firstLap = { a, b }; await screenshot(alice, 'alice-first-lap'); await screenshot(bob, 'bob-first-lap'); }
+    // The last look before the finish: after it, each app saves its player's result on Holochain.
+    if (!a?.ended && !b?.ended) racing = await Promise.all([session(alice), session(bob)]);
     if (!mid) mid = { at: Date.now(), s: await Promise.all([session(alice), session(bob)]), n: await Promise.all([prog(alice), prog(bob)]) };
     // Paused/hidden window: Bob's window is hidden for 6 s, 20 s into the autopiloted race.
     if (HIDE && !hidden && Date.now() - mid.at > 20_000 && !(a && a.ended)) {
@@ -303,7 +305,7 @@ try {
   }
   check('25-same-completion-state', A.status === 'completed' && B.status === 'completed' && fa.status === fb.status, `alice ${A.status} @seq ${fa.seq}, bob ${B.status} @seq ${fb.seq}`);
   const ui = await Promise.all([alice, bob].map((d) => d.page(`({ panel: !!document.querySelector('.res-panel'), sub: document.querySelector('.res-sub')?.textContent, rows: [...document.querySelectorAll('.res-row .res-name')].map((n) => n.textContent.replace(' YOU', '')).join('|') })`)));
-  check('24-results-screens-identical', ui.every((u) => u.panel && /PROVISIONAL/.test(u.sub)) && ui[0].rows === ui[1].rows, `${ui[0].sub}: ${ui[0].rows}`);
+  check('24-results-screens-identical', ui.every((u) => u.panel && !/NOT RECORDED/.test(u.sub)) && ui[0].rows === ui[1].rows, `${ui[0].sub}: ${ui[0].rows}`);
   // Rust saw nothing it had to refuse from the real race; the peer accepted only the host's.
   const pa = end.s[0].race.counters.progress, pb = end.s[1].race.counters.progress;
   check('rust-accepted-every-host-snapshot', pa.refused_local === 0 && end.n[0].stats.progressRefused === 0 && pa.published > 0, `host published ${pa.published}, refused ${pa.refused_local}; events ${pa.events_published}`);
@@ -312,7 +314,7 @@ try {
   if (HIDE) check('paused-hidden-window', hidden && hidden.seen, hidden && `Bob hidden 6 s: his state on the host throughout: ${[...new Set(hidden.states)].join(',')} (0 = racing; the race does not wait for a hidden window and neither does Bob's kart)`);
   // Measurements over the racing window.
   const secs = (tEnd - mid.at) / 1000;
-  const zomeAfter = end.s;
+  const zomeAfter = racing;
   const lapEvents = (end.n[1].progress.events || []).filter((e) => e.kind === 1);
   const finishes = fa.racers.filter((r) => r.state === 1).map((r) => ({ index: r.index, finishMs: r.finishMs }));
   metrics.rates = {
@@ -330,19 +332,20 @@ try {
   check('progress-rates', r.hostPublishedHz >= 8 && r.peerReceivedHz >= 6, `host ${r.hostPublishedHz.toFixed(1)} snapshots/s, Bob receives ${r.peerReceivedHz.toFixed(1)}/s; ${r.eventsPublished} events published, ${r.eventsReceived} received`);
   check('zero-zome-calls-while-racing', zomeBefore.every((s, i) => s.zome_calls === zomeAfter[i].zome_calls), `zome calls ${zomeBefore.map((s) => s.zome_calls).join('/')} → ${zomeAfter.map((s) => s.zome_calls).join('/')} over ${((tEnd - tRealtime) / 1000).toFixed(0)} s`);
   check('bounded-queues', r.pending.every((p) => p <= 14) && r.buffers.flat().every((b) => b <= 32), `pending ${r.pending.join('/')}; buffers ≤ ${Math.max(...r.buffers.flat())}`);
-  // 26 (E6.INTERNET.2): both leave through the results screen's NEW LOBBY button:
-  // the session is closed and confirmed, then Multiplayer opens (never the old lobby).
+  // 26: both choose RACE AGAIN on the results screen: each session is closed and
+  // confirmed, the host opens a new lobby, and Bob finds it and joins by himself.
+  const oldLobby = (await session(alice)).lobby_id;
   const labels = await Promise.all([alice, bob].map((d) => d.page(`[document.querySelector('.res-buttons [data-act=restart]').textContent, document.querySelector('.res-note').textContent]`)));
-  check('26a-results-button-names-the-next-action', labels.every(([b, n]) => b === 'NEW LOBBY' && /new lobby/.test(n)), JSON.stringify(labels[0]));
+  check('26a-results-button-names-the-next-action', labels.every(([b, n]) => b === 'RACE AGAIN' && /next lobby/.test(n)), JSON.stringify(labels[0]));
   const tLeave = Date.now();
   for (const d of [alice, bob]) await click(d, '.res-buttons [data-act=restart]');
-  await until('both in Multiplayer', async () => Promise.all([alice, bob].map((d) => d.page(`!!document.querySelector('.multiplayer-screen.active [data-action=create]')`))), (v) => v.every(Boolean), 30_000);
+  const nextIds = await until('both in the next lobby', async () => Promise.all([alice, bob].map((d) => d.page(`document.querySelector('.multiplayer-screen.active .mp-membership') && document.querySelector('.mp-id').dataset.lobbyId`))), (v) => v[0] && v[0] === v[1], 120_000);
   const leaveMs = Date.now() - tLeave;
   const left = await Promise.all([session(alice), session(bob)]).catch((e) => [{ state: String(e) }, {}]);
-  const banners = await Promise.all([alice, bob].map((d) => d.page(`document.querySelector('.mp-banner')?.textContent || ''`)));
   check('26-both-leave-cleanly', (await Promise.all([net(alice), net(bob)])).every((x) => x == null) && left.every((s) => s && s.state === 'disconnected' && s.realtime_active === false),
     `${left.map((s) => s && s.state).join('/')}; realtime_active ${left.map((s) => s && s.realtime_active).join('/')}; ${leaveMs} ms`);
-  check('26b-multiplayer-opened-with-confirmed-cleanup', banners.every((b) => /Previous race closed/.test(b)) && leaveMs < 10_000, banners[0]);
+  check('26b-same-group-in-a-new-lobby', nextIds[0] !== oldLobby, `${leaveMs} ms`);
+  for (const d of [bob, alice]) { await act(d, '.multiplayer-screen [data-action=back]'); await waitText(d, 'lobbies'); }
   // E6.INTERNET.2: diagnostics are in each profile's durable log (not only the terminal).
   const diagLines = [alice, bob].map((d) => {
     const logs = [];

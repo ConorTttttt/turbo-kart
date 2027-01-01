@@ -21,8 +21,15 @@ export const COMMANDS = [
   'session_status',
   'session_stop',
   'session_ready',
+  'session_start_now',
   'online_mark',
   'online_count',
+  'player_name_set',
+  'player_names',
+  'result_save',
+  'result_checks',
+  'lap_board',
+  'driver_results',
 ] as const;
 export type CommandName = (typeof COMMANDS)[number];
 

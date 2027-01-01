@@ -26,6 +26,8 @@ serde = "1"
 holochain-moq-protocol = { path = "../crates/protocol" }
 holochain-moq-platform = { path = "../crates/platform" }
 holochain-moq-turbo-kart = { path = "../crates/turbo-kart" }
+# Coordinator only: never a dependency of an integrity zome.
+holochain-moq-kart-records = { path = "../crates/kart-records" }
 
 [profile.release]
 opt-level = "z"

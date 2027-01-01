@@ -20,15 +20,18 @@ type Mesh = MeshSession<IrohMeshTransport>;
 fn fail(s: impl ToString) -> IpcError { IpcError::new(IpcErrorCode::RaceNotReady, s.to_string()) }
 
 /// How long one peer's setup (connect, authenticate, admission digest) may take.
-pub const PEER_SETUP_DEADLINE: Duration = Duration::from_secs(45);
+/// Long, because another computer may learn of the locked race minutes later;
+/// the race itself waits only as long as `racectl` says.
+pub const PEER_SETUP_DEADLINE: Duration = Duration::from_secs(if cfg!(test) { 25 } else { 185 });
 /// E6.INTERNET.2 bounded initial dialing (designated dialer only): attempts
 /// run one at a time, `DIAL_RETRY` apart, and none continues past
 /// `DIAL_DEADLINE`, which ends inside [`PEER_SETUP_DEADLINE`] so the setup
 /// can report why. A pending attempt completes as soon as the other player's
 /// session starts accepting.
-pub const DIAL_ATTEMPTS: u32 = 16;
+pub const DIAL_ATTEMPTS: u32 = 90;
 pub const DIAL_RETRY: Duration = Duration::from_secs(2);
-pub const DIAL_DEADLINE: Duration = Duration::from_secs(42);
+/// (Shorter in unit tests, which wait it out.)
+pub const DIAL_DEADLINE: Duration = Duration::from_secs(if cfg!(test) { 22 } else { 180 });
 /// How often the network diagnostics line is logged during a session.
 pub const DIAG_INTERVAL: Duration = Duration::from_secs(5);
 
@@ -478,9 +481,10 @@ mod tests {
         a.stop().await;b.stop().await;for (_,t) in bound {t.close().await;}
     }
     // E6.4: real agent keys so the WP3 grid (raw 39-byte keys) can be built.
-    async fn bound_real() -> Vec<(String,IrohMeshTransport)> {
+    async fn bound_real() -> Vec<(String,IrohMeshTransport)> { bound_real_n(2).await }
+    async fn bound_real_n(players:u8) -> Vec<(String,IrohMeshTransport)> {
         let mut out=Vec::new();
-        for n in [1u8,2] { let name=holo_hash::AgentPubKey::from_raw_32(vec![n;32]).to_string(); out.push((name.clone(),IrohMeshTransport::bind(IrohConfig::new(Reach::DirectOnly),&name).await.unwrap())); }
+        for n in 1..=players { let name=holo_hash::AgentPubKey::from_raw_32(vec![n;32]).to_string(); out.push((name.clone(),IrohMeshTransport::bind(IrohConfig::new(Reach::DirectOnly),&name).await.unwrap())); }
         out
     }
     async fn race_until(s:&Session,what:&str,f:impl Fn(&serde_json::Value)->bool) -> serde_json::Value {
@@ -541,6 +545,46 @@ mod tests {
         // (Peer sidecar *crash* recovery needs WP6's reconnect after an abrupt loss, not a
         // graceful stop, which WP6 treats as leaving: exercised by the desktop e64 test.)
         a.stop().await;b.stop().await;for (_,t) in bound {t.close().await;}
+    }
+    /// Three players, the third not there: the others connect, load and synchronise
+    /// without them; the host waits until told to start; both agree who is out.
+    #[tokio::test(flavor="multi_thread",worker_threads=4)]
+    async fn starts_without_a_missing_player_when_the_host_says_so() {
+        let bound=bound_real_n(3).await;let (txa,_rxa)=mpsc::channel(64);let (txb,_rxb)=mpsc::channel(256);
+        let (a,b)=(Session::start(bound[0].1.endpoint(),admission(&bound[0].0,&bound),1,txa).unwrap(),Session::start(bound[1].1.endpoint(),admission(&bound[1].0,&bound),1,txb).unwrap());
+        let (ra,rb)=(a.race.as_ref().unwrap(),b.race.as_ref().unwrap());
+        ra.renderer_ready();rb.renderer_ready();
+        assert!(rb.start_now().is_err(),"only the host decides");
+        let r=race_until(&a,"one ready",|r| r["peers_ready"]==serde_json::json!([bound[1].0])).await;
+        assert_eq!(r["waiting_for"],serde_json::json!([bound[2].0]));assert!(r["schedule"].is_null());
+        ra.start_now().unwrap();
+        let sa=race_until(&a,"host schedule",|r| r["schedule"].is_object()).await;let sb=race_until(&b,"peer schedule",|r| r["schedule"].is_object()).await;
+        assert_eq!(sa["schedule"],sb["schedule"]);assert_eq!(sa["schedule"]["absent"],serde_json::json!([bound[2].0]));
+        // Turning up afterwards is told so, and changes nothing for the others.
+        let (txc,_rxc)=mpsc::channel(64);
+        let c=Session::start(bound[2].1.endpoint(),admission(&bound[2].0,&bound),1,txc).unwrap();
+        let rc=race_until(&c,"too late",|r| r["phase"]=="failed").await;
+        assert!(rc["reason"].as_str().unwrap().contains("started without this player"),"{rc}");
+        assert_eq!(a.status(0)["race"]["schedule"],sa["schedule"]);assert_ne!(a.status(0)["race"]["phase"],"failed");
+        for s in [a,b,c] {s.stop().await;}for (_,t) in bound {t.close().await;}
+    }
+    /// A third player who enters late still gets a clock and a place; one who leaves instead is not waited for.
+    #[tokio::test(flavor="multi_thread",worker_threads=4)]
+    async fn late_player_is_included_and_a_leaver_is_not_waited_for() {
+        for leaves in [false,true] {
+            let bound=bound_real_n(3).await;let mut all=Vec::new();
+            for i in [0,1] { let (tx,rx)=mpsc::channel(256);all.push((Session::start(bound[i].1.endpoint(),admission(&bound[i].0,&bound),1,tx).unwrap(),rx)); }
+            for (s,_) in &all {s.race.as_ref().unwrap().renderer_ready();}
+            race_until(&all[0].0,"one ready",|r| r["peers_ready"].as_array().is_some_and(|v| v.len()==1)).await;
+            let (tx,rx)=mpsc::channel(256);
+            let c=Session::start(bound[2].1.endpoint(),admission(&bound[2].0,&bound),1,tx).unwrap();
+            race_until(&c,"late clock",|r| r["clock"].is_object()).await;
+            assert!(all[0].0.status(0)["race"]["schedule"].is_null());
+            if leaves {c.stop().await;} else {c.race.as_ref().unwrap().renderer_ready();all.push((c,rx));}
+            let absent=if leaves {serde_json::json!([bound[2].0])} else {serde_json::json!([])};
+            for (s,_) in &all { let r=race_until(s,"schedule",|r| r["schedule"].is_object()).await;assert_eq!(r["schedule"]["absent"],absent,"{r}"); }
+            for (s,_) in all {s.stop().await;}for (_,t) in bound {t.close().await;}
+        }
     }
     /// A consistent E6.5a snapshot for a 2-human grid: racer `who` has `laps` done at `lap_ms`.
     fn progress_body(seq:u32,race_ms:u32,who:usize,laps:u8,lap_ms:u32) -> crate::progress::Body {
@@ -661,7 +705,7 @@ mod tests {
     #[test]
     fn bounded_dialing_fits_inside_the_setup_deadline() {
         let c = mesh_config();
-        assert_eq!((c.dial_attempts, c.dial_retry, c.dial_deadline), (16, Duration::from_secs(2), Some(DIAL_DEADLINE)));
+        assert_eq!((c.dial_attempts, c.dial_retry, c.dial_deadline), (90, Duration::from_secs(2), Some(DIAL_DEADLINE)));
         assert!(DIAL_DEADLINE < PEER_SETUP_DEADLINE);
         assert_eq!(c.dial_policy, holochain_moq_mesh::DialPolicy::LowerDials, "the deterministic dialer role is kept");
     }
@@ -680,7 +724,7 @@ mod tests {
         assert!(st["peers"][0]["dial"]["attempts"].as_u64().unwrap()>=1,"{st}");
         assert_eq!(st["peers"][0]["dial"]["finished"],false,"{st}");
         assert_eq!(st["setup"]["failures"],serde_json::json!([]));
-        assert_eq!(st["setup"]["dial_attempts"],16);
+        assert_eq!(st["setup"]["dial_attempts"],DIAL_ATTEMPTS);
         let t=std::time::Instant::now();
         let b=Session::start(bound[1].1.endpoint(),bb,1,txb).unwrap();
         tokio::time::timeout(Duration::from_secs(20),async {loop {if a.status(0)["state"]=="connected" && b.status(0)["state"]=="connected" {break;}tokio::time::sleep(Duration::from_millis(20)).await;}}).await.expect("connected after the late entry");
@@ -729,7 +773,7 @@ mod tests {
         assert!(f[0]["reason"].as_str().unwrap().contains("may not have pressed Enter race yet"),"{f}");
         let st=a.status(0);
         assert_eq!(st["peers"][0]["dial"]["finished"],true,"{st}");
-        assert!(st["peers"][0]["dial"]["attempts"].as_u64().unwrap()<=16,"{st}");
+        assert!(st["peers"][0]["dial"]["attempts"].as_u64().unwrap()<=u64::from(DIAL_ATTEMPTS),"{st}");
         a.stop().await;
     }
 

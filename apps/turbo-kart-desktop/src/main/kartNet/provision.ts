@@ -1,9 +1,9 @@
 // Least-privilege conductor access for the kart-net sidecar, granted by main
 // through Kangaroo's admin websocket (the sidecar never sees it):
 // - a capability on the turbo_kart cell, ASSIGNED to the sidecar's own signing
-//   key, for the seven lobby/race functions kart-net calls;
+//   key, for the eleven lobby, race and result functions kart-net calls;
 // - a separate assigned directory grant for publishing presence, two
-//   read-only endpoint-binding queries and the online count;
+//   read-only endpoint-binding queries, the online count and player names;
 // - one single-use, 30 s app token per app;
 // - two dedicated app interfaces, each bound to one app and allowing only the
 //   sidecar origin (a browser page cannot use them), attached once and reused.
@@ -33,8 +33,12 @@ export const KART_LOBBY_FUNCTIONS = [
   'leave_lobby',
   'start_race',
   'get_race',
+  'publish_result',
+  'get_result_checks',
+  'get_lap_board',
+  'get_driver_results',
 ] as const;
-export const PLATFORM_FUNCTIONS = ['publish_signed_presence', 'get_recent_endpoint_bindings', 'get_endpoint_binding', 'mark_online', 'count_online'] as const;
+export const PLATFORM_FUNCTIONS = ['publish_signed_presence', 'get_recent_endpoint_bindings', 'get_endpoint_binding', 'mark_online', 'count_online', 'set_player_name', 'get_player_names'] as const;
 export const TOKEN_EXPIRY_SECONDS = 30;
 export const CAP_GRANT_TAG = 'turbo-kart-sidecar';
 

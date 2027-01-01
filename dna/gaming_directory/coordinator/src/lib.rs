@@ -448,6 +448,75 @@ pub fn count_online(_: ()) -> ExternResult<u32> {
     Ok(others.len() as u32)
 }
 
+/// Longest player name: characters, and UTF-8 bytes.
+const MAX_PLAYER_NAME_CHARS: usize = 16;
+const MAX_PLAYER_NAME_BYTES: usize = 64;
+/// Most agents one `get_player_names` call may ask about.
+const MAX_PLAYER_NAME_LOOKUP: usize = 64;
+const PLAYER_NAME_TAG: &[u8] = b"player_name:";
+
+/// Whether `name` can be shown as it is: no outer spaces, no control or
+/// text-direction characters, within the length limits.
+fn is_player_name(name: &str) -> bool {
+    let hidden = |c: char| {
+        c.is_control()
+            || matches!(c, '\u{61c}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
+    };
+    !name.is_empty()
+        && name.trim() == name
+        && name.len() <= MAX_PLAYER_NAME_BYTES
+        && name.chars().count() <= MAX_PLAYER_NAME_CHARS
+        && !name.chars().any(hidden)
+}
+
+fn player_name(agent: &AgentPubKey, strategy: GetStrategy) -> ExternResult<Option<String>> {
+    let query = LinkQuery::try_new(agent.clone(), LinkTypes::Anchor)?
+        .author(agent.clone())
+        .tag_prefix(LinkTag::new(PLAYER_NAME_TAG));
+    let newest = get_links(query, strategy)?
+        .into_iter()
+        .filter(|link| link.author == *agent)
+        .max_by_key(|link| link.timestamp);
+    Ok(newest
+        .and_then(|link| String::from_utf8(link.tag.0[PLAYER_NAME_TAG.len()..].to_vec()).ok())
+        .filter(|name| is_player_name(name)))
+}
+
+/// Set the name other players see for the caller; an empty name removes it.
+/// Stored as an `Anchor` link from the caller's key to itself with the name in
+/// its tag (no integrity change, so the DNA hash is unchanged). The newest one
+/// counts. Names are not unique: the agent key stays the identity.
+#[hdk_extern]
+pub fn set_player_name(name: String) -> ExternResult<()> {
+    if !name.is_empty() && !is_player_name(&name) {
+        return Err(wasm_error!(WasmErrorInner::Guest(format!(
+            "a player name is 1 to {MAX_PLAYER_NAME_CHARS} characters, without outer spaces or control characters"
+        ))));
+    }
+    let me = agent_info()?.agent_initial_pubkey;
+    if player_name(&me, GetStrategy::Local)?.unwrap_or_default() == name {
+        return Ok(());
+    }
+    let tag = LinkTag::new([PLAYER_NAME_TAG, name.as_bytes()].concat());
+    create_link(me.clone(), me, LinkTypes::Anchor, tag)?;
+    Ok(())
+}
+
+/// The names of `agents`, in the same order; `None` for an agent without one.
+/// `Anchor` links are not validated, so only an agent's own links are read.
+#[hdk_extern]
+pub fn get_player_names(agents: Vec<AgentPubKey>) -> ExternResult<Vec<Option<String>>> {
+    if agents.len() > MAX_PLAYER_NAME_LOOKUP {
+        return Err(wasm_error!(WasmErrorInner::Guest(format!(
+            "at most {MAX_PLAYER_NAME_LOOKUP} agents per call"
+        ))));
+    }
+    agents
+        .iter()
+        .map(|agent| player_name(agent, GetStrategy::default()))
+        .collect()
+}
+
 /// Register a game under the caller's key (`game.developer` must be the
 /// caller, and the caller must not have registered this `game_id` before -
 /// both validation). Other developers' games with the same id are different

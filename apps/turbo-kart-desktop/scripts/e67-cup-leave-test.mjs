@@ -97,7 +97,7 @@ for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => { results
 async function newCup(host, guest, n) {
   for (const d of [host, guest]) {
     if ((await gameState(d)) !== 'title') { await d.page(`window.__game.goToTitle(); true`); await until(`${d.name} title`, () => gameState(d), (s) => s === 'title', 30_000); }
-    await click(d, '[data-action=multiplayer]'); await waitText(d, 'lobbies');
+    await click(d, '[data-action=multiplayer]'); await d.page(`document.body.dataset.entry = 'manual'; true`); await waitText(d, 'lobbies');
   }
   await act(host, '.multiplayer-screen [data-action=create]');
   await click(host, '.multiplayer-screen [data-mode=cup]'); await click(host, '.multiplayer-screen [data-course="cove-cup"]');

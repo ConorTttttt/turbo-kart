@@ -3,12 +3,13 @@
 //! one WP3 `RaceStart` that fixes the shared start for the race.
 //!
 //! ```text
-//! all peers authenticated (E6.2)                       phase Connecting
+//! host authenticated (host: at least one peer)         phase Connecting
 //!   └▶ HostSession (WP5) + clock: host ClockResponder,  phase ClockSync
 //!                           peers ClockSampler (WP4)
 //!   └▶ renderer scene loaded (session_ready)            phase Ready
 //!        peers ──race-ready(digest, error bound)──▶ host   (ReliableOrdered)
-//!   └▶ host, all peers ready: start_at = host_now + lead
+//!   └▶ host, all peers ready (or decided without the rest):
+//!        start_at = host_now + lead; the grid names who races
 //!        host ──events: WP3 RaceStart{start_at_ms, seed=schedule id, ...}──▶ peers
 //!                                                       phase Scheduled
 //!   status derives Countdown / Running from the schedule and the clock.
@@ -62,8 +63,13 @@ pub const START_LEAD: Duration = Duration::from_secs(6);
 /// bound ≤ 15 ms, WP4's ±20 ms start-agreement budget; opt-in Internet tier:
 /// ≤ 60 ms, see `netmode`); up to this many syncs are tried.
 pub const CLOCK_ATTEMPTS: u32 = 3;
-/// Give up waiting for every admitted peer / readiness after this.
+/// Give up waiting for the local race scene after this.
 pub const SETUP_TIMEOUT: Duration = Duration::from_secs(90);
+/// The host starts without the players who have not even connected after this.
+/// Another computer may learn of the locked race up to about two minutes late.
+pub const ENTRY_WINDOW: Duration = Duration::from_secs(180);
+/// A player who connected gets at least this long to load and synchronise.
+pub const LOAD_WINDOW: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -94,7 +100,13 @@ pub struct Schedule {
     pub track_id: String,
     pub humans: usize,
     pub ai_slots: Vec<u8>,
+    /// Admitted players the host started without (their karts stay out).
+    pub absent: Vec<String>,
 }
+
+/// Host: where one admitted peer stands before the start.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Entry { Waiting, Ready, Out(String) }
 
 #[derive(Debug, Default, Serialize)]
 pub struct Counters {
@@ -140,6 +152,11 @@ pub struct Ctl {
     pub clock_attempts: u32,
     pub renderer_ready: bool,
     pub peers_ready: BTreeSet<String>,
+    /// Host: admitted players it is still waiting for, and those it gave up on (with why).
+    pub waiting_for: BTreeSet<String>,
+    pub gave_up: BTreeMap<String, String>,
+    /// Host: the player asked to start without whoever is not ready.
+    pub start_now: bool,
     pub host_lost: Option<String>,
     pub counters: Counters,
     /// The last accepted authoritative progress (published here, or received from the host).
@@ -199,20 +216,37 @@ pub fn expected_grid(admission: &RaceAdmission) -> Result<(Vec<GridSlot>, Vec<u8
     Ok((grid, ai))
 }
 
+/// Which admitted humans `grid` leaves out: it must be this admission's grid,
+/// in order, with the host, every AI slot, and any of the other players.
+pub fn grid_absent(admission: &RaceAdmission, expected: &[GridSlot], grid: &[GridSlot]) -> Result<Vec<String>, String> {
+    let mut absent = Vec::new();
+    let mut have = grid.iter().peekable();
+    for (i, slot) in expected.iter().enumerate() {
+        if have.peek() == Some(&slot) { have.next(); continue; }
+        match admission.members.get(i) {
+            Some(m) if m.agent != admission.host => absent.push(m.agent.clone()),
+            _ => return Err("grid differs from the admission".into()),
+        }
+    }
+    if have.next().is_some() { return Err("grid differs from the admission".into()); }
+    if !absent.is_empty() && absent.len() + 1 >= admission.members.len() { return Err("a start with the host alone".into()); }
+    Ok(absent)
+}
+
 /// Accept a `RaceStart` only if it is exactly the race this admission defines.
 pub fn validate_start(admission: &RaceAdmission, ev: &Event) -> Result<Schedule, String> {
     let EventBody::RaceStart { start_at_ms, seed, laps, class, track_id, grid } = &ev.body else {
         return Err("not a RaceStart".into());
     };
     let (expected, ai) = expected_grid(admission)?;
-    if *grid != expected { return Err("grid differs from the admission".into()); }
+    let absent = grid_absent(admission, &expected, grid)?;
     if *laps != admission.config.laps || *class != class_code(&admission.config.class) || *track_id != admission.config.track_id {
         return Err("race configuration differs from the admission".into());
     }
     if *start_at_ms == 0 { return Err("no start time".into()); }
     Ok(Schedule {
         id: format!("{seed:016x}"), start_at_host_ms: *start_at_ms, host: admission.host.clone(), host_epoch: admission.host_epoch,
-        laps: *laps, class: *class, track_id: track_id.clone(), humans: admission.members.len(), ai_slots: ai,
+        laps: *laps, class: *class, track_id: track_id.clone(), humans: admission.members.len(), ai_slots: ai, absent,
     })
 }
 
@@ -264,7 +298,7 @@ impl RaceCtl {
         let is_host = admission.local == admission.host;
         let local_clock = LocalClock::new();
         let rc = Arc::new(Self {
-            ctl: Arc::new(Mutex::new(Ctl { phase: Phase::Connecting, reason: None, schedule: None, clock: None, clock_attempts: 0, renderer_ready: false, peers_ready: BTreeSet::new(), host_lost: None, counters: Counters::default(), progress: None, last_event_id: 0 })),
+            ctl: Arc::new(Mutex::new(Ctl { phase: Phase::Connecting, reason: None, schedule: None, clock: None, clock_attempts: 0, renderer_ready: false, peers_ready: BTreeSet::new(), waiting_for: BTreeSet::new(), gave_up: BTreeMap::new(), start_now: false, host_lost: None, counters: Counters::default(), progress: None, last_event_id: 0 })),
             host: Arc::new(Mutex::new(None)),
             ready: Arc::new(Notify::new()),
             tasks: Mutex::new(Vec::new()),
@@ -292,13 +326,21 @@ impl RaceCtl {
         self.ready.notify_one();
     }
 
+    /// Host: start without the players who are not ready (`session_start_now`),
+    /// once at least one other is.
+    pub fn start_now(&self) -> Result<(), String> {
+        if !self.is_host { return Err("only the host decides who to start without".into()); }
+        self.ctl.lock().unwrap().start_now = true;
+        Ok(())
+    }
+
     async fn coordinate(self: Arc<Self>, mesh: Arc<Mesh>, admission: RaceAdmission, digest: Vec<u8>, generation: u32, tx: mpsc::Sender<Packet>) -> Result<(), String> {
-        // 1. Every admitted peer connected (E6.2 authenticates and checks the digest).
-        let deadline = tokio::time::Instant::now() + SETUP_TIMEOUT;
+        // 1. A peer needs the host; the host needs somebody to race. Whoever else is
+        // still connecting catches up below (E6.2 authenticates and checks the digest).
+        let entered = tokio::time::Instant::now();
         loop {
-            let peers = mesh.peers();
-            if peers.len() == admission.members.len() - 1 && peers.iter().all(|p| p.connected) { break; }
-            if tokio::time::Instant::now() > deadline { return Err("not every admitted player connected".into()); }
+            if mesh.peers().iter().any(|p| p.connected && (self.is_host || p.agent == admission.host)) { break; }
+            if entered.elapsed() > ENTRY_WINDOW { return Err(if self.is_host { "no other player connected" } else { "the host did not connect" }.into()); }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
         // 2. WP5 host authority: the admission's host at epoch 1; AI slots for the empty grid places.
@@ -412,10 +454,11 @@ impl RaceCtl {
         }
 
         // 4. The local renderer has its scene.
+        let deadline = tokio::time::Instant::now() + SETUP_TIMEOUT;
         loop {
             if self.ctl.lock().unwrap().renderer_ready { break; }
             let notified = self.ready.notified();
-            if tokio::time::timeout(Duration::from_secs(1), notified).await.is_err() && tokio::time::Instant::now() > deadline + SETUP_TIMEOUT {
+            if tokio::time::timeout(Duration::from_secs(1), notified).await.is_err() && tokio::time::Instant::now() > deadline {
                 return Err("the local race scene never became ready".into());
             }
         }
@@ -423,19 +466,12 @@ impl RaceCtl {
         let track = |n: &str| TrackName::new(n).expect("valid track name");
 
         if self.is_host {
-            // 5h. Wait for every peer's readiness (their admission digest must match ours).
-            let mut subs = Vec::new();
-            for p in admission.peers() {
-                subs.push((p.agent.clone(), mesh.subscribe(&p.agent, track(READY_TRACK), DeliveryMode::ReliableOrdered).map_err(|e| format!("ready track: {e}"))?));
-            }
-            for (agent, mut sub) in subs {
-                let msg = tokio::time::timeout(SETUP_TIMEOUT, sub.recv()).await.map_err(|_| format!("{agent} never became ready"))?
-                    .map_err(|e| format!("{agent} readiness: {e}"))?.ok_or_else(|| format!("{agent} left before readiness"))?;
-                check_peer_readiness(self.tier, &digest, &agent, &msg)?;
-                self.ctl.lock().unwrap().peers_ready.insert(agent);
-            }
+            // 5h. Who races: everyone who is ready, once nobody is left to wait for.
+            let ready = self.gather(&mesh, &admission, &digest, entered).await?;
             // 6h. Exactly one schedule, for this race, from this host and epoch.
-            let (grid, _) = expected_grid(&admission)?;
+            let (mut grid, _) = expected_grid(&admission)?;
+            let mut member = admission.members.iter();
+            grid.retain(|_| member.next().is_none_or(|m| m.agent == admission.host || ready.contains(&m.agent)));
             let start_at = self.ctl.lock().unwrap().clock.as_ref().expect("host clock").host_now().saturating_add(START_LEAD);
             let seed = rand::random::<u64>() | 1;
             let ev = Event { seq: 0, tick: 0, body: EventBody::RaceStart {
@@ -452,7 +488,10 @@ impl RaceCtl {
             // Keep the publisher (its reliable history serves late and restarted peers).
             loop { tokio::time::sleep(Duration::from_secs(3600)).await; let _ = &events; }
         } else {
+            let mut ready = mesh.publish(track(READY_TRACK), DeliveryMode::ReliableOrdered).map_err(|e| format!("ready track: {e}"))?;
             if let Some(err) = clock_error {
+                // Tell the host, so that nobody waits for this player.
+                let _ = ready.send(readiness_payload(&digest, u64::MAX));
                 // No trusted clock. Fine only when the host's schedule already reached
                 // us (a restarted sidecar): the renderer keeps its earlier estimate.
                 let wait_until = tokio::time::Instant::now() + Duration::from_secs(10);
@@ -470,13 +509,70 @@ impl RaceCtl {
             }
             // 5p. Tell the host we are ready (the schedule listener takes its one schedule).
             let est = self.ctl.lock().unwrap().clock.as_ref().map(|c| c.estimate().error_bound_us).unwrap_or(u64::MAX);
-            let mut ready = mesh.publish(track(READY_TRACK), DeliveryMode::ReliableOrdered).map_err(|e| format!("ready track: {e}"))?;
             ready.send(readiness_payload(&digest, est)).map_err(|e| format!("ready send: {e}"))?;
             {
                 let mut c = self.ctl.lock().unwrap();
                 if c.schedule.is_some() && c.phase == Phase::Ready { c.phase = Phase::Scheduled; }
             }
             loop { tokio::time::sleep(Duration::from_secs(3600)).await; let _ = &ready; }
+        }
+    }
+
+    /// Host: collect every peer's readiness (their admission digest must match
+    /// ours). A peer that is refused, leaves or cannot be reached is out; one that
+    /// is merely slow is waited for until its window ends or the player says go.
+    async fn gather(&self, mesh: &Mesh, admission: &RaceAdmission, digest: &[u8], entered: tokio::time::Instant) -> Result<BTreeSet<String>, String> {
+        let track = TrackName::new(READY_TRACK).expect("valid track name");
+        let (tx, mut rx) = mpsc::channel::<(String, Result<(), String>)>(GRID_SIZE);
+        let mut readers = tokio::task::JoinSet::new();
+        let mut entries: BTreeMap<String, Entry> = BTreeMap::new();
+        for p in admission.peers() {
+            let mut sub = mesh.subscribe_early(&p.agent, track.clone(), DeliveryMode::ReliableOrdered).map_err(|e| format!("ready track: {e}"))?;
+            let (agent, tx, digest, tier) = (p.agent.clone(), tx.clone(), digest.to_vec(), self.tier);
+            entries.insert(agent.clone(), Entry::Waiting);
+            readers.spawn(async move {
+                let result = match sub.recv().await {
+                    Ok(Some(msg)) => check_peer_readiness(tier, &digest, &agent, &msg),
+                    Ok(None) => Err(format!("{agent} left before readiness")),
+                    Err(e) => Err(format!("{agent} readiness: {e}")),
+                };
+                let _ = tx.send((agent, result)).await;
+            });
+        }
+        let mut connected_at: BTreeMap<String, tokio::time::Instant> = BTreeMap::new();
+        loop {
+            while let Ok((agent, result)) = rx.try_recv() {
+                entries.insert(agent, match result { Ok(()) => Entry::Ready, Err(e) => Entry::Out(e) });
+            }
+            let now = tokio::time::Instant::now();
+            for p in mesh.peers() {
+                let Some(e) = entries.get_mut(&p.agent) else { continue };
+                use holochain_moq_mesh::PeerState::{GaveUp, Left, Unreachable};
+                if matches!(p.state, GaveUp | Left | Unreachable) {
+                    if !matches!(e, Entry::Out(_)) { *e = Entry::Out(format!("{} is gone ({:?})", p.agent, p.state)); }
+                } else if *e == Entry::Waiting {
+                    let until = if p.connected { (*connected_at.entry(p.agent.clone()).or_insert(now) + LOAD_WINDOW).max(entered + ENTRY_WINDOW) } else { entered + ENTRY_WINDOW };
+                    if now > until { *e = Entry::Out(format!("{} was not ready in time", p.agent)); }
+                }
+            }
+            let pick = |f: fn(&Entry) -> bool| entries.iter().filter(|(_, e)| f(e)).map(|(a, _)| a.clone()).collect::<BTreeSet<_>>();
+            let (ready, waiting) = (pick(|e| *e == Entry::Ready), pick(|e| *e == Entry::Waiting));
+            let start_now = {
+                let mut c = self.ctl.lock().unwrap();
+                c.peers_ready = ready.clone();
+                c.waiting_for = waiting.clone();
+                c.gave_up = entries.iter().filter_map(|(a, e)| match e { Entry::Out(why) => Some((a.clone(), why.clone())), _ => None }).collect();
+                c.start_now
+            };
+            if waiting.is_empty() && ready.is_empty() {
+                let why: Vec<String> = self.ctl.lock().unwrap().gave_up.values().cloned().collect();
+                return Err(format!("no other player could join: {}", why.join("; ")));
+            }
+            if !ready.is_empty() && (waiting.is_empty() || start_now) {
+                for (agent, e) in &entries { if *e != Entry::Ready { eprintln!("kart-net-sidecar: starting without {agent}: {}", match e { Entry::Out(why) => why, _ => "not ready" }); } }
+                return Ok(ready);
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
         }
     }
 
@@ -498,6 +594,11 @@ impl RaceCtl {
                     Ok(s) => s,
                     Err(_) => { c.counters.invalid_schedules += 1; continue; }
                 };
+                if schedule.absent.contains(&admission.local) {
+                    c.phase = Phase::Failed;
+                    c.reason = Some("the race started without this player, who was not ready in time".into());
+                    return;
+                }
                 match adopt(c.schedule.as_ref(), &schedule) {
                     Adopt::First => { c.schedule = Some(schedule); if c.phase == Phase::Ready { c.phase = Phase::Scheduled; } }
                     Adopt::Duplicate => c.counters.duplicate_schedules += 1,
@@ -696,7 +797,7 @@ impl RaceCtl {
             "phase": phase, "reason": c.reason, "is_host": self.is_host, "ai_slots": self.ai_slots,
             "schedule": c.schedule, "start_in_ms": start_in_ms,
             "clock": clock.map(|k| { let s = k.status(None); serde_json::json!({ "offset_ms": s.offset_ms, "error_bound_ms": s.error_bound_ms, "rtt_ms": s.rtt_ms, "quality": format!("{:?}", s.quality), "samples": s.samples_used, "attempts": c.clock_attempts, "tier": self.tier.name, "max_error_bound_ms": self.tier.max_error_bound_us as f64 / 1000.0 }) }),
-            "renderer_ready": c.renderer_ready, "peers_ready": c.peers_ready, "host_lost": c.host_lost,
+            "renderer_ready": c.renderer_ready, "flexible_start": true, "peers_ready": c.peers_ready, "waiting_for": c.waiting_for, "gave_up": c.gave_up, "host_lost": c.host_lost,
             "host_session": host.as_ref().map(|h| { let a = h.authority(); serde_json::json!({ "host": a.host, "epoch": a.epoch.0, "role": format!("{:?}", h.role()), "ai_frames_sent": h.stats().ai_frames_sent }) }),
             "counters": c.counters,
             "progress": c.progress, "last_event_id": c.last_event_id,
@@ -752,6 +853,21 @@ mod tests {
         let mut not_start = start_event(&a, 1, 1); not_start.body = EventBody::Leave { reason: 0 };
         assert!(validate_start(&a, &not_start).is_err());
         assert!(validate_start(&a, &start_event(&a, 1, 0)).is_err());
+        // Players may be left out, but never the host, never everyone else, and nobody is added or moved.
+        let a = admission(3);
+        let with = |drop: &[usize], swap: bool| {
+            let mut ev = start_event(&a, 42, 10_000);
+            if let EventBody::RaceStart { grid, .. } = &mut ev.body {
+                let mut i = 0;
+                grid.retain(|_| { i += 1; !drop.contains(&(i - 1)) });
+                if swap { grid.swap(1, 2); }
+            }
+            validate_start(&a, &Event::decode(&ev.encode().unwrap()).unwrap())
+        };
+        assert_eq!(with(&[], false).unwrap().absent, Vec::<String>::new());
+        assert_eq!(with(&[1], false).unwrap().absent, vec![agent(2)]);
+        assert_eq!(with(&[2], false).unwrap().absent, vec![agent(3)]);
+        for (drop, swap) in [(vec![0], false), (vec![1, 2], false), (vec![3], false), (vec![7], false), (vec![], true)] { assert!(with(&drop, swap).is_err(), "{drop:?} {swap}"); }
         // A malformed event never decodes into a schedule.
         let bytes = start_event(&a, 42, 10_000).encode().unwrap();
         assert!(Event::decode(&bytes[..bytes.len() - 3]).is_err());

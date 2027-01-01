@@ -479,6 +479,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "holochain-moq-kart-records"
+version = "0.1.0"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "holochain-moq-platform"
 version = "0.1.0"
 dependencies = [
@@ -1105,6 +1112,7 @@ name = "turbo_kart"
 version = "0.1.0"
 dependencies = [
  "hdk",
+ "holochain-moq-kart-records",
  "holochain-moq-protocol",
  "holochain-moq-turbo-kart",
  "holochain_serialized_bytes",

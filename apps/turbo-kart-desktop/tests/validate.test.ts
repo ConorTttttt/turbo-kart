@@ -89,3 +89,26 @@ test('session controls cannot select a roster, endpoint, peer address or track',
     assert.equal(validate(command, [{ track: 'arbitrary' }]).ok, false);
   }
 });
+
+test('player names: main checks shape and size, the DNA decides what a name may contain', () => {
+  const agent = `uhCAk${'a'.repeat(48)}`;
+  for (const name of ['', 'Conor', 'Zoë 🏁']) assert.deepEqual(validate('player_name_set', [name]), { ok: true, args: { name } });
+  for (const bad of ['x'.repeat(65), '🏁'.repeat(17), 7, null, undefined]) assert.equal(code(validate('player_name_set', [bad])), 'bad_request', String(bad));
+  assert.deepEqual(validate('player_names', [[agent]]), { ok: true, args: { agents: [agent] } });
+  for (const bad of [agent, ['../x'], [1], Array(65).fill(agent)]) assert.equal(code(validate('player_names', [bad])), 'bad_request');
+});
+
+test('results and lap boards: closed shapes and bounds', () => {
+  assert.deepEqual(validate('result_save', [31_250]), { ok: true, args: { best_lap_ms: 31_250 } });
+  assert.deepEqual(validate('result_save', [null]), { ok: true, args: { best_lap_ms: null } });
+  assert.deepEqual(validate('result_checks', ['uhCkkX']), { ok: true, args: { result_id: 'uhCkkX' } });
+  const board = { track_id: 'palm-cove', class: '100cc', limit: 20 };
+  assert.deepEqual(validate('lap_board', [board]), { ok: true, args: board });
+  assert.deepEqual(validate('driver_results', [{ player: 'uhCAkX', limit: 50 }]), { ok: true, args: { player: 'uhCAkX', limit: 50 } });
+  for (const p of [{ player: 'a/b', limit: 1 }, { player: 'a' }, { player: 'a', limit: 51 }, 'a']) assert.equal(code(validate('driver_results', [p])), 'bad_request');
+  for (const a of [undefined, 0, -1, 1.5, 600_001, '30000', { best_lap_ms: 1 }]) assert.equal(code(validate('result_save', [a])), 'bad_request');
+  for (const a of ['', 'a/b', null]) assert.equal(code(validate('result_checks', [a])), 'bad_request');
+  for (const p of [{ limit: 0 }, { limit: 51 }, { track_id: 7 }, { class: 'x'.repeat(9) }, { extra: 1 }]) {
+    assert.equal(code(validate('lap_board', [{ ...board, ...p }])), 'bad_request');
+  }
+});

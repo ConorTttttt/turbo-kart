@@ -18,6 +18,8 @@ import {
   PLATFORM_HAPP_PATH,
 } from './const';
 import { app } from 'electron';
+import path from 'path';
+import { readCoordinators, rememberCoordinators, updateCoordinators } from './coordinatorUpdate';
 import { describeExit, describeSpawnError, withDeadline } from './processDiag';
 
 /** E7.WINDOWS.1: how long the conductor may take to print "Conductor ready." (first start included). */
@@ -199,7 +201,7 @@ export class HolochainManager {
   /**
    * Installs the platform hApp and the game hApp, both under ONE agent key
    * (separate cells, one player identity). Re-uses the agent of whichever is
-   * already installed; never passes a network seed, so the DNA hashes are the
+   * already installed, and brings its coordinator zomes up to date; never passes a network seed, so the DNA hashes are the
    * production ones (checked against `expected-dna-hashes.json`).
    */
   async installHappsIfNecessary() {
@@ -219,12 +221,23 @@ export class HolochainManager {
       ? existing.agent_pub_key
       : await this.adminWebsocket.generateAgentPubKey();
 
+    const appliedFile = path.join(this.fs.conductorDir, 'applied-coordinators.json');
     let changed = false;
     for (const [appId, happPath] of [
       [PLATFORM_APP_ID, PLATFORM_HAPP_PATH],
       [HAPP_APP_ID, HAPP_PATH],
     ] as const) {
-      if (byId.has(appId)) continue;
+      const present = byId.get(appId);
+      if (present) {
+        // The coordinators already there still race, so a failure here is not fatal; it is tried again next start.
+        try {
+          const roles = await updateCoordinators(this.adminWebsocket, present, happPath, appliedFile);
+          if (roles.length) console.log(`Updated the coordinator zomes of ${roles.join(', ')}.`);
+        } catch (e) {
+          console.error(`Failed to update the coordinator zomes of ${appId}: ${e instanceof Error ? e.message : e}`);
+        }
+        continue;
+      }
       console.log(`Installing ${appId}...`);
       const appInfo = await this.adminWebsocket.installApp({
         agent_key: agentKey,
@@ -238,6 +251,7 @@ export class HolochainManager {
           throw new Error(`Failed to enable ${appId}: ${e}.`);
         }
       }
+      rememberCoordinators(appliedFile, Object.fromEntries(readCoordinators(happPath).map((c) => [c.role, c.digest])));
       changed = true;
     }
     this.installedApps = await this.adminWebsocket.listApps({});
