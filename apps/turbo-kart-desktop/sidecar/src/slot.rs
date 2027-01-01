@@ -8,8 +8,11 @@
 //! provisioned app credentials, not from an admin port.
 
 use async_trait::async_trait;
+use base64::Engine;
+use holochain_moq_ghost_lap::GhostLap;
 use holochain_moq_hdk_bridge::{call_zome, HolochainPeerDirectory, ZomeCaller};
 use holochain_moq_kart_net::{KartNet, LobbyEvent, NetStatus};
+use holochain_moq_kart_records::{GhostRow, GhostSaved};
 use serde_json::Value;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -39,6 +42,8 @@ pub struct Parts {
     pub kart: Arc<dyn ZomeCaller>,
     /// The signed-results network, when its app is installed.
     pub results: Option<Arc<dyn ZomeCaller>>,
+    /// The ghost laps network, when its app is installed.
+    pub ghosts: Option<Arc<dyn ZomeCaller>>,
     pub zome_calls: Arc<std::sync::atomic::AtomicU64>,
     /// E6.INTERNET network mode (relay + timing tier); `Lan` unless opted in.
     pub mode: crate::netmode::NetMode,
@@ -125,6 +130,11 @@ impl NetSlot {
             _ => Ok(()),
         }
     }
+    /// The ghost laps zome, outside a race.
+    async fn ghosts(&self) -> Result<&dyn ZomeCaller, IpcError> {
+        self.nothing_raced().await?;
+        self.parts.ghosts.as_deref().ok_or_else(|| IpcError::new(IpcErrorCode::NotFound, "ghost laps are not available on this computer"))
+    }
     fn disconnected(&self) -> Value { serde_json::json!({"state":"disconnected","realtime_active":false,"zome_calls":self.parts.zome_calls.load(Ordering::Relaxed)}) }
     fn net(&self) -> Result<&KartNet, IpcError> {
         self.net.get().map(|(k, _)| k).ok_or_else(|| {
@@ -169,6 +179,21 @@ impl Backend for NetSlot {
                     None => Vec::new(),
                 };
                 return Ok((serde_json::json!({ "races": races }), None));
+            },
+            Command::GhostSave(ghost) => {
+                let zome = self.ghosts().await?;
+                ghost.validate(holochain_moq_hdk_bridge::unix_now_ms()).map_err(|e| IpcError::new(IpcErrorCode::InvalidInput, e))?;
+                return Ok((json(call_zome::<_, GhostSaved>(zome, "save_ghost", ghost).await.map_err(control_plane)?)?, None));
+            },
+            Command::GhostBoard(input) => {
+                let ghosts: Vec<GhostRow> = call_zome(self.ghosts().await?, "get_ghost_board", input).await.map_err(control_plane)?;
+                return Ok((serde_json::json!({ "ghosts": ghosts }), None));
+            },
+            Command::GhostGet { ghost_id } => {
+                let found: Option<GhostLap> = call_zome(self.ghosts().await?, "get_ghost", ghost_id).await.map_err(control_plane)?;
+                let g = found.ok_or_else(|| IpcError::new(IpcErrorCode::NotFound, "nobody online has this ghost right now"))?;
+                let line = base64::engine::general_purpose::STANDARD.encode(&g.line);
+                return Ok((serde_json::json!({ "track_id": g.track_id, "class": g.class, "course_version": g.course_version, "character_id": g.character_id, "lap_ms": g.lap_ms, "week": g.week, "line": line }), None));
             },
             Command::ResultChecks { result_id } => {
                 self.nothing_raced().await?;
@@ -238,7 +263,7 @@ impl Backend for NetSlot {
                 let events = fresh.load(Ordering::SeqCst).then(|| net.lobby_events());
                 return Ok((json(status)?, events));
             }
-            Command::SessionStart { .. } | Command::SessionStatus | Command::SessionStop | Command::SessionReady | Command::SessionStartNow | Command::ResultSave { .. } | Command::ResultChecks { .. } | Command::RaceSignatures { .. } => unreachable!(),
+            Command::SessionStart { .. } | Command::SessionStatus | Command::SessionStop | Command::SessionReady | Command::SessionStartNow | Command::ResultSave { .. } | Command::ResultChecks { .. } | Command::RaceSignatures { .. } | Command::GhostSave(_) | Command::GhostBoard(_) | Command::GhostGet { .. } => unreachable!(),
             Command::RaceStart { lobby_id } => json(self.net()?.race_start(&lobby_id).await?)?,
             Command::RaceGet { lobby_id } => json(self.net()?.race_get(&lobby_id).await?)?,
             Command::LobbyCreate(r) => json(self.net()?.lobby_create(r).await?)?,

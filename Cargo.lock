@@ -1768,6 +1768,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "holochain-moq-ghost-lap"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_bytes",
+]
+
+[[package]]
 name = "holochain-moq-hdk-bridge"
 version = "0.1.0"
 dependencies = [
@@ -6215,10 +6223,12 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "async-trait",
+ "base64 0.22.1",
  "bytes",
  "ed25519-dalek 2.2.0",
  "holo_hash",
  "holochain-moq-clock",
+ "holochain-moq-ghost-lap",
  "holochain-moq-hdk-bridge",
  "holochain-moq-host",
  "holochain-moq-kart-net",

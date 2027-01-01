@@ -7,6 +7,16 @@
   computer racers, items, laps and the cup, at once if the host quits and after about two
   seconds if its game or network dies. Everyone needs this version. See the game's
   `docs/HOST-MIGRATION.md`. Test: `scripts/host-leaves-test.mjs`.
+- Ghost races: when a race ends, the line of the player's fastest lap is saved on Holochain if it
+  beats their earlier one on that course and class. Anyone can race it later from Lap Records,
+  with nobody else online. New calls `ghostSave`, `ghostBoard`, `ghostGet`.
+- Weekly Challenge on the title screen: one course for everyone, worked out from the
+  date, with a board of ghosts for each week.
+- Both use a new Holochain network, `ghost_laps` (its own app, `turbo_kart_ghosts`, under the same
+  player key). Every computer that stores a ghost first checks that a kart could have driven its
+  line in its time. The other networks are unchanged, older players still race with everyone, and
+  the app runs without it. The first release build founds the network: commit the
+  `expected-ghosts-dna-hash.json` it writes.
 
 ## 0.5.1 (test version) — 2027-01-01
 

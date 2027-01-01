@@ -1,5 +1,5 @@
 // Game window preload (WP10 E3): `window.kartNet`, the game's only door to
-// the network control plane. Twenty-one controls, a fixed binary-channel opener,
+// the network control plane. Twenty-four controls, a fixed binary-channel opener,
 // and one event subscription;
 // no Node, filesystem, shell, generic IPC, Holochain token or zome call.
 // Arguments are checked again in main (src/main/kartNet/validate.ts).
@@ -73,6 +73,16 @@ contextBridge.exposeInMainWorld(
     driverResults: (request: unknown) => call('kart-net:driver-results', request),
     /** lobby ids (at most 10) -> { races: RaceSignatures[] }: finishing orders and who signed them */
     raceSignatures: (lobbyIds: string[]) => call('kart-net:race-signatures', lobbyIds),
+    /**
+     * Save a lap and the line it was driven on, outside a race:
+     * { track_id, class, course_version, character_id, lap_ms, week, line (base64) }
+     * -> { saved, ghost_id, lap_ms }; `saved` is false if this player already has one as fast
+     */
+    ghostSave: (ghost: unknown) => call('kart-net:ghost-save', ghost),
+    /** { track_id, class, course_version, week, limit } -> { ghosts: GhostRow[] }: each driver's fastest, fastest first */
+    ghostBoard: (request: unknown) => call('kart-net:ghost-board', request),
+    /** -> the lap as it was saved, with its line */
+    ghostGet: (ghostId: string) => call('kart-net:ghost-get', ghostId),
     openTestChannel: () => { ipcRenderer.send('kart-net:binary-open'); },
     raceStart: (lobbyId: string) => call('kart-net:race-start', lobbyId),
     raceGet: (lobbyId: string) => call('kart-net:race-get', lobbyId),

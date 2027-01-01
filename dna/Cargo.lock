@@ -393,6 +393,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "ghost_laps"
+version = "0.1.0"
+dependencies = [
+ "ghost_laps_integrity",
+ "hdk",
+ "holochain-moq-ghost-lap",
+ "holochain-moq-kart-records",
+ "holochain_serialized_bytes",
+ "serde",
+]
+
+[[package]]
+name = "ghost_laps_integrity"
+version = "0.1.0"
+dependencies = [
+ "hdi",
+ "holo_hash",
+ "holochain-moq-ghost-lap",
+ "holochain_serialized_bytes",
+ "serde",
+]
+
+[[package]]
 name = "hashbrown"
 version = "0.17.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -476,6 +499,14 @@ dependencies = [
  "serde_bytes",
  "sha2",
  "thiserror",
+]
+
+[[package]]
+name = "holochain-moq-ghost-lap"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_bytes",
 ]
 
 [[package]]

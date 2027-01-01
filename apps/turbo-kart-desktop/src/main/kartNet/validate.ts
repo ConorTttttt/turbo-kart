@@ -13,6 +13,10 @@ const MAX_CLASS_LEN = 8;
 const MAX_CHARACTER_ID_LEN = 16;
 const MAX_INVITE_CODE_LEN = 64;
 const MAX_LAP_MS = 600_000;
+// crates/ghost-lap: MAX_LAP_MS in samples of 9 bytes, as base64
+const MAX_GHOST_LAP_MS = 300_000;
+const MAX_GHOST_LINE = Math.ceil(((MAX_GHOST_LAP_MS / 100 + 1) * 9) / 3) * 4;
+const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
 // crates/kart-records
 const MAX_SIGNATURE_RACES = 10;
 const MAX_RELAY_URLS = 4;
@@ -67,6 +71,19 @@ function closed(obj: unknown, what: string, required: string[], optional: string
     if (!(k in obj)) return kartNetError('bad_request', `${what}: missing ${k}`);
   }
   return obj;
+}
+
+const int = (v: unknown, min: number, max: number): v is number => typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max;
+
+/** What names a board of ghost laps: course, class, course version and (or null) challenge week. */
+function ghostBoard(o: Record<string, unknown>): KartNetError | { track_id: string; class: string; course_version: number; week: number | null } {
+  const track_id = str(o.track_id, 'track_id', MAX_TRACK_ID_LEN);
+  const cls = str(o.class, 'class', MAX_CLASS_LEN);
+  if (isErr(track_id)) return track_id;
+  if (isErr(cls)) return cls;
+  if (!int(o.course_version, 0, 0xffff)) return kartNetError('bad_request', 'course_version must be an integer 0..65535');
+  if (o.week !== null && !int(o.week, 0, 0xffffffff)) return kartNetError('bad_request', 'week must be null or a week number');
+  return { track_id, class: cls, course_version: o.course_version, week: o.week };
 }
 
 function lobbyId(v: unknown): string | KartNetError {
@@ -132,6 +149,30 @@ export function validate(command: CommandName, input: unknown[]): Validated {
       if (!Array.isArray(a) || a.length > MAX_SIGNATURE_RACES) return bad(`expected at most ${MAX_SIGNATURE_RACES} lobby ids`);
       const ids = a.map(lobbyId);
       return ids.some(isErr) ? bad('lobby ids must be 1..64 characters of [A-Za-z0-9_-]') : { ok: true, args: { lobbies: ids } };
+    }
+    case 'ghost_save': {
+      const o = closed(a, 'ghost', ['track_id', 'class', 'course_version', 'character_id', 'lap_ms', 'week', 'line'], []);
+      if (isErr(o)) return { ok: false, error: o };
+      const board = ghostBoard(o);
+      if (isErr(board)) return { ok: false, error: board };
+      const character_id = str(o.character_id, 'character_id', MAX_CHARACTER_ID_LEN);
+      if (isErr(character_id)) return { ok: false, error: character_id };
+      if (!int(o.lap_ms, 1, MAX_GHOST_LAP_MS)) return bad(`lap_ms must be an integer 1..${MAX_GHOST_LAP_MS}`);
+      const line = str(o.line, 'line', MAX_GHOST_LINE);
+      if (isErr(line) || !BASE64.test(line)) return bad(`line must be at most ${MAX_GHOST_LINE} characters of base64`);
+      return { ok: true, args: { ...board, character_id, lap_ms: o.lap_ms, line } };
+    }
+    case 'ghost_board': {
+      const o = closed(a, 'request', ['track_id', 'class', 'course_version', 'week', 'limit'], []);
+      if (isErr(o)) return { ok: false, error: o };
+      const board = ghostBoard(o);
+      if (isErr(board)) return { ok: false, error: board };
+      if (!int(o.limit, 1, MAX_LIST_LIMIT)) return bad(`limit must be an integer 1..${MAX_LIST_LIMIT}`);
+      return { ok: true, args: { ...board, limit: o.limit } };
+    }
+    case 'ghost_get': {
+      const id = lobbyId(a);
+      return isErr(id) ? bad('ghost_id must be 1..64 characters of [A-Za-z0-9_-]') : { ok: true, args: { ghost_id: id } };
     }
     case 'player_name_set': {
       const name = str(a, 'name', MAX_PLAYER_NAME_BYTES, 0);
