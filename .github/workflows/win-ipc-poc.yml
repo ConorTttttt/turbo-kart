@@ -25,11 +25,21 @@ jobs:
       - run: node node_modules/electron/install.js
       - run: cargo build --release --locked
         working-directory: apps/turbo-kart-desktop/spikes/win-ipc-poc/poc-child
+      # Started as from Explorer: the shell's own pipes are not inherited (a
+      # child that inspects one of those hangs on the shell's pending read).
       - name: Automated checks
-        run: ELECTRON_RUN_AS_NODE=1 ./node_modules/electron/dist/electron.exe spikes/win-ipc-poc/poc-host.mjs run
+        shell: pwsh
+        run: |
+          $env:ELECTRON_RUN_AS_NODE = '1'
+          $p = Start-Process .\node_modules\electron\dist\electron.exe -ArgumentList 'spikes/win-ipc-poc/poc-host.mjs', 'run' -PassThru
+          if (-not $p.WaitForExit(600000)) { Stop-Process $p; throw 'not finished in 10 minutes' }
+          "exit code $($p.ExitCode)"
+          exit $p.ExitCode
       - name: Summary
         if: always()
-        run: cat test-results/win-ipc-poc/*/SUMMARY.md test-results/win-ipc-poc/*/SECRETS-CHECK.json; cat test-results/win-ipc-poc/*/RESULTS.json | head -c 60000
+        run: |
+          cat test-results/win-ipc-poc/*/SUMMARY.md test-results/win-ipc-poc/*/SECRETS-CHECK.json || true
+          cat test-results/win-ipc-poc/*/RESULTS.json | head -c 40000
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: 'ipc-poc-${{ matrix.os }}', path: apps/turbo-kart-desktop/test-results/ }

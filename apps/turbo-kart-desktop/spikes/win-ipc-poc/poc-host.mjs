@@ -391,7 +391,14 @@ async function checkRace(cycles, squatMs) {
   const failures = {};
   const t0 = Date.now();
   for (let i = 0; i < cycles && Date.now() - t0 < squatMs - 1000; i++) {
-    const c = await startChild('ok');
+    let c;
+    try {
+      c = await startChild('ok');
+    } catch (e) {
+      // The squatter took the pipe before libuv's own client did: spawn() itself throws.
+      failures[e.message] = (failures[e.message] ?? 0) + 1;
+      continue;
+    }
     if (c.ready) {
       started++;
       await stopChild(c);

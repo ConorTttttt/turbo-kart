@@ -113,3 +113,49 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: 'install-${{ matrix.os }}', path: apps/turbo-kart-desktop/test-results/ }
+
+  race:
+    name: race Windows against Linux (${{ matrix.role }})
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { role: host, os: ubuntu-24.04 }
+          - { role: guest, os: windows-2022 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: |
+          npx -y yarn@1.22.22 install --frozen-lockfile --ignore-scripts
+          node node_modules/electron/install.js
+      - uses: actions/download-artifact@v4
+        if: runner.os == 'Windows'
+        with: { name: windows-installer, path: apps/turbo-kart-desktop/dist }
+      - name: Install the Windows app
+        if: runner.os == 'Windows'
+        run: |
+          MSYS2_ARG_CONV_EXCL='*' ./dist/*-setup.exe /S
+          node_modules/.bin/asar extract "$(ls -d "$(cygpath "$LOCALAPPDATA")"/Programs/*/resources/app.asar)" race-app
+      - name: Take the Linux app
+        if: runner.os == 'Linux'
+        run: |
+          curl -fsSL --retry 4 -o a.deb "$(node -p "require('./windows-release-inputs.json').source_release.url")"
+          dpkg-deb -x a.deb x
+          node_modules/.bin/asar extract "x/opt/Turbo Kart Rally/resources/app.asar" race-app
+          chmod +x race-app/resources/bins/*
+      - name: Race
+        run: |
+          ${{ runner.os == 'Linux' && 'xvfb-run -a -s "-screen 0 1280x800x24" ' || '' }}node scripts/two-computer-race-test.mjs
+        env:
+          APP_ROOT: race-app
+          ROLE: ${{ matrix.role }}
+          LOBBY: test ${{ github.run_id }}-${{ github.run_attempt }}
+          # The default test relay is too far away for the race clock (RTT over 400 ms).
+          GAME_RELAY: https://use1-1.relay.n0.iroh.link/
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'race-${{ matrix.role }}', path: apps/turbo-kart-desktop/test-results/ }
