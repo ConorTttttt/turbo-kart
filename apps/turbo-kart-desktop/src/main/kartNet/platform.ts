@@ -10,7 +10,7 @@ import { CommandName, KartNetError, kartNetError } from './protocol';
  * make everyone else's race fail at setup. Reading lobbies stays available.
  */
 export const REALTIME_AVAILABLE = process.platform !== 'win32';
-const NEEDS_REALTIME = new Set<CommandName>(['lobby_create', 'lobby_join', 'race_start', 'session_start', 'session_ready']);
+const NEEDS_REALTIME = new Set<CommandName>(['lobby_create', 'lobby_join', 'race_start', 'session_start', 'session_ready', 'session_start_now']);
 export const NO_REALTIME_MESSAGE =
   'Online races are not available in the Windows prototype yet: its realtime connection is not built, so creating or joining lobbies and starting races are switched off and no race will wait for this computer. Single Player works normally';
 

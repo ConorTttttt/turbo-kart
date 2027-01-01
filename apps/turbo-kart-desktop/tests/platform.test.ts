@@ -8,7 +8,7 @@ import { NO_REALTIME_MESSAGE, REALTIME_AVAILABLE, unsupportedCommand } from '../
 
 test('without realtime: lobby create/join and race start/entry are refused with an accurate message', () => {
   const refused = COMMANDS.filter((c) => unsupportedCommand(c, false));
-  assert.deepEqual(refused, ['lobby_create', 'lobby_join', 'race_start', 'session_start', 'session_ready']);
+  assert.deepEqual(refused, ['lobby_create', 'lobby_join', 'race_start', 'session_start', 'session_ready', 'session_start_now']);
   const e = unsupportedCommand('lobby_join', false)!;
   assert.equal(e.code, 'unsupported_platform');
   assert.equal(e.message, NO_REALTIME_MESSAGE);

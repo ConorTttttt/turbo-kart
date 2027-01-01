@@ -349,7 +349,7 @@ pub struct ResponderStats {
     pub malformed: AtomicU64,
 }
 
-/// Runs on the host: answers every connected peer's pings.
+/// Runs on the host: answers every peer's pings.
 pub struct ClockResponder {
     tasks: Vec<tokio::task::JoinHandle<()>>,
     stats: Arc<ResponderStats>,
@@ -364,9 +364,8 @@ impl Drop for ClockResponder {
 }
 
 impl ClockResponder {
-    /// Answer the pings of every peer connected now, each on its own reply
-    /// track. (Peers joining later are not covered: race setup runs on a
-    /// complete mesh.) `t1` is taken on receipt and `t2` just before the
+    /// Answer the pings of every peer, each on its own reply track, including
+    /// one that connects later. `t1` is taken on receipt and `t2` just before the
     /// send, in the same task.
     pub fn start<T: MeshTransport>(
         mesh: &MeshSession<T>,
@@ -374,9 +373,9 @@ impl ClockResponder {
     ) -> Result<Self, ClockError> {
         let stats = Arc::new(ResponderStats::default());
         let mut tasks = Vec::new();
-        for peer in mesh.peers().into_iter().filter(|p| p.connected) {
+        for peer in mesh.peers() {
             let mut reply = mesh.publish(reply_track(&peer.agent)?, DeliveryMode::Latest)?;
-            let mut sub = mesh.subscribe(&peer.agent, clock_track(), DeliveryMode::Latest)?;
+            let mut sub = mesh.subscribe_early(&peer.agent, clock_track(), DeliveryMode::Latest)?;
             let st = stats.clone();
             tasks.push(tokio::spawn(async move {
                 while let Ok(Some(b)) = sub.recv().await {

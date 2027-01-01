@@ -114,6 +114,8 @@ Commands (the allowlist; nothing else is dispatched):
 | `lobby_leave` | `{"lobby_id": str}` | `LeaveOutcome` |
 | `online_mark` | `{}` | `{}` (main's 60 s timer only; no renderer channel) |
 | `online_count` | `{}` | `{"online": u32}`: other agents marked in the last 2–4 min |
+| `player_name_set` | `{name}` | `{}`: the name other players see (at most 16 characters; empty removes it) |
+| `player_names` | `{agents}` | `{"names": [string or null]}`, in the order asked (at most 64) |
 
 `online_mark` / `online_count` need no `net_init`; they call the directory's
 `mark_online` / `count_online` (an `Anchor` link per agent in a 120 s `online.<bucket>`
@@ -145,6 +147,14 @@ Observed with Holochain 0.7.0: `ListCapabilityGrants` with `include_revoked: fal
 returned an empty list while the sidecar's grant was active; with `true` it lists the
 grant and its `revoked_at`. The listing reports access as
 `{ access_type: "assigned", assignees }` (no secret).
+
+## Starting without a missing player
+
+`session_start_now {}` (host only) starts the race without the admitted players who are not
+ready, once at least one other is. `session_status.race` reports `peers_ready`, `waiting_for`
+and `gave_up` on the host, and `schedule.absent` on everyone. The WP3 `RaceStart` grid simply
+leaves those players out. Without the command the host gives up on a player it cannot reach
+after `ENTRY_WINDOW`, and at once on one who leaves or has no usable clock.
 
 ## E6.1 race setup
 
