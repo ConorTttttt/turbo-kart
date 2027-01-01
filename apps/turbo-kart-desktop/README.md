@@ -92,8 +92,8 @@ byte-reproducible: two runs gave the same `turbo_kart.webhapp` sha256.
 The zome wasm embeds build paths, so another computer gets other DNA hashes from the same
 source. To build for the existing networks there, set `TURBO_KART_PUBLISHED_HAPPS` to the
 `resources/` folder of an unpacked published `.deb`: the integrity zomes are taken from it
-(0.5.1 was built this way from 0.5.0). Use 0.5.1 or newer, which also has `race_results.happ`. A network without a
-hash file yet is founded by the build.
+(0.5.1 was built this way from 0.5.0). Use 0.5.2 or newer, which has all five
+hApps. A network without a hash file yet is founded by the build.
 
 At runtime, after installing, main reads the cells' DNA hashes again and refuses to
 continue if they differ from `expected-dna-hashes.json`.

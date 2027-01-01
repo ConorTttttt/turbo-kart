@@ -3,7 +3,7 @@ import { defineConfig } from './src/main/defineConfig';
 export default defineConfig({
   appId: 'dev.holochain-moq.turbo-kart',
   productName: 'Turbo Kart Rally',
-  version: '0.5.1',
+  version: '0.5.2',
   macOSCodeSigning: false,
   windowsEVCodeSigning: false,
   fallbackToIndexHtml: false,
