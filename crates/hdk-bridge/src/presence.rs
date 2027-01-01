@@ -144,15 +144,29 @@ impl HolochainPeerDirectory {
 
     /// The names of `agents`, in the same order.
     pub async fn player_names(&self, agents: &[String]) -> Result<Vec<Option<String>>, DirectoryError> {
+        self.per_agent("get_player_names", agents).await
+    }
+
+    /// Set the driver other players see in this agent's kart.
+    pub async fn set_player_driver(&self, driver: &str) -> Result<(), DirectoryError> {
+        self.call("set_player_driver", &driver).await
+    }
+
+    /// The drivers of `agents`, in the same order.
+    pub async fn player_drivers(&self, agents: &[String]) -> Result<Vec<Option<String>>, DirectoryError> {
+        self.per_agent("get_player_drivers", agents).await
+    }
+
+    async fn per_agent(&self, call: &'static str, agents: &[String]) -> Result<Vec<Option<String>>, DirectoryError> {
         let keys = agents.iter().map(|a| crate::parse_agent(a)).collect::<Result<Vec<_>, _>>()?;
-        let names: Vec<Option<String>> = self.call("get_player_names", &keys).await?;
-        if names.len() != agents.len() {
+        let answers: Vec<Option<String>> = self.call(call, &keys).await?;
+        if answers.len() != agents.len() {
             return Err(DirectoryError::InvalidResponse {
-                call: "get_player_names",
-                reason: format!("{} names for {} agents", names.len(), agents.len()),
+                call,
+                reason: format!("{} answers for {} agents", answers.len(), agents.len()),
             });
         }
-        Ok(names)
+        Ok(answers)
     }
 
     /// Publish presence now: `endpoint`, valid for `PRESENCE_TTL_MS`.

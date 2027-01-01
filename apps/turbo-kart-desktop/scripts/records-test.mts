@@ -103,6 +103,16 @@ async function main() {
   assert.deepEqual(a.dna, b.dna); assert.deepEqual(a.dna, c.dna);
   pass('all players are on the same network', a.dna);
 
+  // Who sits in each kart travels like the players' names; carol has chosen nobody.
+  await Promise.all([a.call('player_driver_set', { driver: 'art' }), b.call('player_driver_set', { driver: 'zippy' }), b.call('player_name_set', { name: 'Bob' })]);
+  await a.call('player_driver_set', { driver: 'paul' });
+  await assert.rejects(a.call('player_driver_set', { driver: 'Not an id' }));
+  for (const p of [a, b, c]) {
+    await until(`${p.name} sees the drivers`, 90_000, async () => JSON.stringify((await p.call('player_drivers', { agents: [a.me, b.me, c.me] })).drivers) === '["paul","zippy",null]');
+    await until(`${p.name} sees bob's name`, 60_000, async () => JSON.stringify((await p.call('player_names', { agents: [b.me, a.me] })).names) === '["Bob",null]');
+  }
+  pass('everyone sees who drives each kart, the latest choice, and the names beside it');
+
   const lobby = (await a.call('lobby_create', { name: 'Records', capacity: 3, track_id: TRACK, class: '100cc', laps: 1, character_id: 'rex', invite_code: null, relay_urls: [] })).lobby_id;
   await until('bob joins', 90_000, () => b.call('lobby_join', { lobby_id: lobby, character_id: 'zippy', invite_code: null }), 1000);
   await until('carol joins', 90_000, () => c.call('lobby_join', { lobby_id: lobby, character_id: 'rex', invite_code: null }), 1000);

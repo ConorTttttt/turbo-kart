@@ -39,7 +39,7 @@ export const KART_LOBBY_FUNCTIONS = [
   'get_lap_board',
   'get_driver_results',
 ] as const;
-export const PLATFORM_FUNCTIONS = ['publish_signed_presence', 'get_recent_endpoint_bindings', 'get_endpoint_binding', 'mark_online', 'count_online', 'set_player_name', 'get_player_names'] as const;
+export const PLATFORM_FUNCTIONS = ['publish_signed_presence', 'get_recent_endpoint_bindings', 'get_endpoint_binding', 'mark_online', 'count_online', 'set_player_name', 'get_player_names', 'set_player_driver', 'get_player_drivers'] as const;
 /** Signed finishing orders: a third app, optional (a player without it still races). */
 export const RESULTS_APP_ID = 'turbo_kart_results';
 export const RESULTS_ROLE = 'race_results';

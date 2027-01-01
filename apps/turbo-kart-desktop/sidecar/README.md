@@ -121,6 +121,8 @@ Commands (the allowlist; nothing else is dispatched):
 | `driver_results` | `{"player", "limit"}` | `{"results": [DriverResult]}`: that driver's latest saved results with their races, newest first |
 | `race_signatures` | `{"lobbies": [lobby id]}` (at most 10) | `{"races": [RaceSignatures]}`: the finishing orders signed for each race and by whom; empty without the `race_results` app |
 | `player_names` | `{agents}` | `{"names": [string or null]}`, in the order asked (at most 64) |
+| `player_driver_set` | `{driver}` | `{}`: the driver other players see in this player's kart (an id of `a-z0-9_`, at most 16) |
+| `player_drivers` | `{agents}` | `{"drivers": [string or null]}`, in the order asked (at most 64) |
 
 `online_mark` / `online_count` need no `net_init`; they call the directory's
 `mark_online` / `count_online` (an `Anchor` link per agent in a 120 s `online.<bucket>`
