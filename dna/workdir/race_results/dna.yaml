@@ -1,0 +1,17 @@
+# Finishing orders signed by the players who raced. Its own network beside
+# turbo_kart: a player without it still races and is simply missing a signature.
+---
+manifest_version: "0"
+name: race_results
+integrity:
+  network_seed: ~
+  properties: ~
+  zomes:
+    - name: race_results_integrity
+      path: ../../target/wasm32-unknown-unknown/release/race_results_integrity.wasm
+coordinator:
+  zomes:
+    - name: race_results
+      path: ../../target/wasm32-unknown-unknown/release/race_results.wasm
+      dependencies:
+        - name: race_results_integrity

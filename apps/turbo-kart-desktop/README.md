@@ -76,6 +76,11 @@ Changing `appId` in `kangaroo.config.ts` renames the binaries Kangaroo looks for
 6. write `pouch/turbo_kart.webhapp`, `resources/gaming_platform.happ` and
    `resources/expected-dna-hashes.json`.
 
+The signed-results network (`race_results.happ`) is packed as well. Its hash has its own file,
+`expected-results-dna-hash.json`, because the app runs without that network. The first
+`yarn pack:happs` writes the file; commit it from the release machine (the wasm embeds build
+paths, so another machine founds a different network). Later builds must match it.
+
 `yarn pouch:unpack` (run by `dev` and `build`) then unpacks the webhapp into
 `resources/ui/` and `resources/kangaroo.happ` (the `turbo_kart` hApp). The output is
 byte-reproducible: two runs gave the same `turbo_kart.webhapp` sha256.

@@ -1,11 +1,12 @@
 // Least-privilege conductor access for the kart-net sidecar, granted by main
 // through Kangaroo's admin websocket (the sidecar never sees it):
 // - a capability on the turbo_kart cell, ASSIGNED to the sidecar's own signing
-//   key, for the seven lobby/race functions kart-net calls;
+//   key, for the eleven lobby, race and result functions kart-net calls;
 // - a separate assigned directory grant for publishing presence, two
 //   read-only endpoint-binding queries, the online count and player names;
+// - when the signed-results app is there, a grant for its two functions;
 // - one single-use, 30 s app token per app;
-// - two dedicated app interfaces, each bound to one app and allowing only the
+// - dedicated app interfaces, each bound to one app and allowing only the
 //   sidecar origin (a browser page cannot use them), attached once and reused.
 // No Electron imports.
 
@@ -33,8 +34,16 @@ export const KART_LOBBY_FUNCTIONS = [
   'leave_lobby',
   'start_race',
   'get_race',
+  'publish_result',
+  'get_result_checks',
+  'get_lap_board',
+  'get_driver_results',
 ] as const;
 export const PLATFORM_FUNCTIONS = ['publish_signed_presence', 'get_recent_endpoint_bindings', 'get_endpoint_binding', 'mark_online', 'count_online', 'set_player_name', 'get_player_names'] as const;
+/** Signed finishing orders: a third app, optional (a player without it still races). */
+export const RESULTS_APP_ID = 'turbo_kart_results';
+export const RESULTS_ROLE = 'race_results';
+export const RESULTS_FUNCTIONS = ['sign_race_sheet', 'get_race_signatures'] as const;
 export const TOKEN_EXPIRY_SECONDS = 30;
 export const CAP_GRANT_TAG = 'turbo-kart-sidecar';
 
@@ -63,6 +72,15 @@ export function checkSameAgent(apps: AppInfo[]): { agent: string; platform: AppI
   return { agent, platform, kart };
 }
 
+/** The signed-results cell, if that app is usable: same agent, enabled. */
+export function signedResultsCell(apps: AppInfo[], agent: string): CellId | undefined {
+  const app = apps.find((a) => a.installed_app_id === RESULTS_APP_ID);
+  if (app?.status.type !== 'enabled') return undefined;
+  const cell = app.cell_info[RESULTS_ROLE]?.find((c) => c.type === 'provisioned');
+  if (cell?.type !== 'provisioned' || encodeHashToBase64(cell.value.cell_id[1]) !== agent) return undefined;
+  return cell.value.cell_id;
+}
+
 async function sidecarInterface(admin: AdminWebsocket, appId: string): Promise<number> {
   const existing = (await admin.listAppInterfaces()).find(
     (i) => i.installed_app_id === appId && i.allowed_origins === SIDECAR_ORIGIN
@@ -76,7 +94,9 @@ async function sidecarInterface(admin: AdminWebsocket, appId: string): Promise<n
 }
 
 export async function provisionSidecar(admin: AdminWebsocket, signingKey: string, endpointKeyPath?: string): Promise<Provisioned> {
-  const { kart, platform } = checkSameAgent(await admin.listApps({}));
+  const apps = await admin.listApps({});
+  const { agent, kart, platform } = checkSameAgent(apps);
+  const resultsCell = signedResultsCell(apps, agent);
   const kartCell = provisionedCell(kart, KART_ROLE);
   const platformCell = provisionedCell(platform, 'gaming_directory');
 
@@ -106,12 +126,28 @@ export async function provisionSidecar(admin: AdminWebsocket, signingKey: string
     await admin.revokeZomeCallCapability({ action_hash: grant, cell_id: kartCell });
     throw e;
   }
+  let results: { cell: CellId; grant: Uint8Array; secret: Uint8Array; port: number } | undefined;
+  if (resultsCell) {
+    try {
+      const port = await sidecarInterface(admin, RESULTS_APP_ID);
+      const resultsSecret = new Uint8Array(crypto.randomBytes(64));
+      const resultsGrant = await admin.grantZomeCallCapability({ cell_id: resultsCell, cap_grant: {
+        tag: CAP_GRANT_TAG,
+        functions: { type: 'listed', value: RESULTS_FUNCTIONS.map((f) => ['race_results', f]) },
+        access: { type: 'assigned', value: { secret: resultsSecret, assignees: [decodeHashFromBase64(signingKey)] } },
+      } });
+      results = { cell: resultsCell, grant: resultsGrant, secret: resultsSecret, port };
+    } catch (e) {
+      console.error(`Signed results are off: ${e instanceof Error ? e.message : e}`);
+    }
+  }
   const revoke = async () => {
-    const results = await Promise.allSettled([
+    const settled = await Promise.allSettled([
       admin.revokeZomeCallCapability({ action_hash: grant, cell_id: kartCell }),
       admin.revokeZomeCallCapability({ action_hash: platformGrant, cell_id: platformCell }),
+      ...(results ? [admin.revokeZomeCallCapability({ action_hash: results.grant, cell_id: results.cell })] : []),
     ]);
-    for (const r of results) if (r.status === 'rejected') throw r.reason;
+    for (const r of settled) if (r.status === 'rejected') throw r.reason;
   };
   try {
     const token = async (installed_app_id: string) =>
@@ -132,6 +168,9 @@ export async function provisionSidecar(admin: AdminWebsocket, signingKey: string
           token: Array.from(await token(KART_APP_ID)),
           cap_secret: Array.from(secret),
         },
+        ...(results && {
+          results: { app_port: results.port, token: Array.from(await token(RESULTS_APP_ID)), cap_secret: Array.from(results.secret) },
+        }),
       },
       revoke,
     };

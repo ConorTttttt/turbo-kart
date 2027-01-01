@@ -68,6 +68,13 @@ export const HAPP_PATH = path.join(RESOURCES_DIRECTORY, 'kangaroo.happ');
 export const HAPP_APP_ID = 'turbo_kart';
 export const PLATFORM_HAPP_PATH = path.join(RESOURCES_DIRECTORY, 'gaming_platform.happ');
 export const PLATFORM_APP_ID = 'gaming_platform';
+/**
+ * Signed finishing orders: a network of its own beside the game's, optional.
+ * Its expected hash is kept apart from the game's, which must match to run at all.
+ */
+export const RESULTS_HAPP_PATH = path.join(RESOURCES_DIRECTORY, 'race_results.happ');
+export { RESULTS_APP_ID } from './kartNet/provision';
+export const EXPECTED_RESULTS_HASH_PATH = path.join(RESOURCES_DIRECTORY, 'expected-results-dna-hash.json');
 /** `{ "<role>": "<DNA hash>" }`, written by `scripts/pack-happs.mjs`. */
 export const EXPECTED_DNA_HASHES_PATH = path.join(RESOURCES_DIRECTORY, 'expected-dna-hashes.json');
 

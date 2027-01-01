@@ -236,7 +236,7 @@ try {
   await setAutopilot(alice, true); await setAutopilot(bob, true);
   const samples = [];
   const hudChecks = { pairs: 0, equal: 0, local: 0, localOk: 0 };
-  let hidden = null, firstLap = null, mid = null, stall = null;
+  let hidden = null, firstLap = null, mid = null, stall = null, racing = null;
   const deadline = Date.now() + Number(LAPS) * 95_000 + 200_000;
   for (;;) {
     const [a, b] = await Promise.all([prog(alice), prog(bob)]);
@@ -247,6 +247,8 @@ try {
     }
     if (a && b && a.seq === b.seq && a.inFrame && b.inFrame) { hudChecks.pairs++; if (a.hud.standings === b.hud.standings && a.order === b.order && a.laps === b.laps) hudChecks.equal++; }
     if (!firstLap && b && /[1-9]/.test(b.laps)) { firstLap = { a, b }; await screenshot(alice, 'alice-first-lap'); await screenshot(bob, 'bob-first-lap'); }
+    // The last look before the finish: after it, each app saves its player's result on Holochain.
+    if (!a?.ended && !b?.ended) racing = await Promise.all([session(alice), session(bob)]);
     if (!mid) mid = { at: Date.now(), s: await Promise.all([session(alice), session(bob)]), n: await Promise.all([prog(alice), prog(bob)]) };
     // Paused/hidden window: Bob's window is hidden for 6 s, 20 s into the autopiloted race.
     if (HIDE && !hidden && Date.now() - mid.at > 20_000 && !(a && a.ended)) {
@@ -303,7 +305,7 @@ try {
   }
   check('25-same-completion-state', A.status === 'completed' && B.status === 'completed' && fa.status === fb.status, `alice ${A.status} @seq ${fa.seq}, bob ${B.status} @seq ${fb.seq}`);
   const ui = await Promise.all([alice, bob].map((d) => d.page(`({ panel: !!document.querySelector('.res-panel'), sub: document.querySelector('.res-sub')?.textContent, rows: [...document.querySelectorAll('.res-row .res-name')].map((n) => n.textContent.replace(' YOU', '')).join('|') })`)));
-  check('24-results-screens-identical', ui.every((u) => u.panel && /PROVISIONAL/.test(u.sub)) && ui[0].rows === ui[1].rows, `${ui[0].sub}: ${ui[0].rows}`);
+  check('24-results-screens-identical', ui.every((u) => u.panel && !/NOT RECORDED/.test(u.sub)) && ui[0].rows === ui[1].rows, `${ui[0].sub}: ${ui[0].rows}`);
   // Rust saw nothing it had to refuse from the real race; the peer accepted only the host's.
   const pa = end.s[0].race.counters.progress, pb = end.s[1].race.counters.progress;
   check('rust-accepted-every-host-snapshot', pa.refused_local === 0 && end.n[0].stats.progressRefused === 0 && pa.published > 0, `host published ${pa.published}, refused ${pa.refused_local}; events ${pa.events_published}`);
@@ -312,7 +314,7 @@ try {
   if (HIDE) check('paused-hidden-window', hidden && hidden.seen, hidden && `Bob hidden 6 s: his state on the host throughout: ${[...new Set(hidden.states)].join(',')} (0 = racing; the race does not wait for a hidden window and neither does Bob's kart)`);
   // Measurements over the racing window.
   const secs = (tEnd - mid.at) / 1000;
-  const zomeAfter = end.s;
+  const zomeAfter = racing;
   const lapEvents = (end.n[1].progress.events || []).filter((e) => e.kind === 1);
   const finishes = fa.racers.filter((r) => r.state === 1).map((r) => ({ index: r.index, finishMs: r.finishMs }));
   metrics.rates = {

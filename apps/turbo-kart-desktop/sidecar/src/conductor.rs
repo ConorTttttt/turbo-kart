@@ -23,6 +23,8 @@ use crate::slot::Parts;
 pub const PLATFORM_ROLE: &str = holochain_moq_hdk_bridge::DEFAULT_ROLE_NAME;
 pub const KART_ROLE: &str = "turbo_kart";
 pub const KART_ZOME: &str = "turbo_kart";
+pub const RESULTS_ROLE: &str = "race_results";
+pub const RESULTS_ZOME: &str = "race_results";
 
 /// This process's zome-call signing key.
 pub struct SigningIdentity {
@@ -115,7 +117,19 @@ pub async fn connect_with(p: &Provision, id: &SigningIdentity, mode: &crate::net
         Some(path) => Some(crate::readiness::bind_with(std::path::Path::new(path), mode.relay()).await?),
         None => None,
     };
+    // Racing works without signed results, so their app never fails the start.
+    let results: Option<Arc<dyn ZomeCaller>> = match &p.results {
+        Some(access) => match open_results(&p.origin, access, id, zome_calls.clone()).await {
+            Ok(caller) => Some(Arc::new(caller)),
+            Err(e) => {
+                eprintln!("kart-net-sidecar: no signed results: {}", e.message);
+                None
+            }
+        },
+        None => None,
+    };
     Ok(Parts {
+        results,
         zome_calls: zome_calls.clone(),
         endpoint,
         mode: mode.clone(),
@@ -132,6 +146,18 @@ pub async fn connect_with(p: &Provision, id: &SigningIdentity, mode: &crate::net
             zome: KART_ZOME,
         }),
     })
+}
+
+async fn open_results(origin: &str, access: &AppAccess, id: &SigningIdentity, zome_calls: Arc<std::sync::atomic::AtomicU64>) -> Result<AppCaller, IpcError> {
+    let signer = ClientAgentSigner::default();
+    let app_ws = open(origin, access, &signer).await?;
+    let secret: [u8; 64] = access.cap_secret.clone().and_then(|s| s.try_into().ok())
+        .ok_or_else(|| IpcError::new(IpcErrorCode::BadRequest, "results cap_secret must be 64 bytes"))?;
+    let cell = app_ws.cached_app_info().cell_info.get(RESULTS_ROLE)
+        .and_then(|cells| cells.iter().find_map(|c| match c { CellInfo::Provisioned(p) => Some(p.cell_id.clone()), _ => None }))
+        .ok_or_else(|| control_plane("results app", "no race_results cell"))?;
+    signer.add_credentials(cell, SigningCredentials { signing_agent_key: id.agent.clone(), keypair: id.keypair.clone(), cap_secret: secret.into() });
+    Ok(AppCaller { zome_calls, app_ws, role: RESULTS_ROLE, zome: RESULTS_ZOME })
 }
 
 /// `ZomeCaller` over an app websocket (as hdk-bridge's, built from

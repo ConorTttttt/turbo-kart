@@ -5,7 +5,7 @@
 import fs from 'fs';
 import path from 'path';
 import { FuseV1Options, getCurrentFuseWire } from '@electron/fuses';
-import { PINS, requireDnaHashes, requireFile, requireUi, sha256File } from './windows-common.mjs';
+import { PINS, requireResults, requireDnaHashes, requireFile, requireUi, sha256File } from './windows-common.mjs';
 
 const APP_ID = 'dev.holochain-moq.turbo-kart';
 const SHORT = APP_ID.slice(0, 10).replace(' ', '-'); // const.ts binariesAppendix
@@ -50,6 +50,7 @@ export async function verifyAppDir(root, { sidecarSha256 } = {}) {
   requireFile(path.join(res, 'gaming_platform.happ'), PINS.files['gaming_platform.happ'].sha256, PINS.files['gaming_platform.happ'].size);
   requireFile(path.join(res, 'kangaroo.happ'), PINS.files['kangaroo.happ'].sha256, PINS.files['kangaroo.happ'].size);
   requireDnaHashes(path.join(res, 'expected-dna-hashes.json'));
+  requireResults(res);
   const ui = requireUi(path.join(res, 'ui'));
 
   // Licences: the in-package set (About screen on Windows) and the installed copy are identical,

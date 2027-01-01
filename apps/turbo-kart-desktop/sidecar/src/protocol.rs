@@ -142,6 +142,9 @@ pub struct Provision {
     pub origin: String,
     pub platform: AppAccess,
     pub kart: AppAccess,
+    /// The signed-results app; absent when it is not installed.
+    #[serde(default)]
+    pub results: Option<AppAccess>,
     #[serde(default)]
     pub endpoint_key_path: Option<String>,
     #[serde(default)]
@@ -184,6 +187,42 @@ pub struct LobbyIdArgs {
 #[serde(deny_unknown_fields)]
 pub struct PlayerNameArgs {
     pub name: String,
+}
+
+/// The one thing the renderer adds to a saved result; the sidecar takes the
+/// rest from the race itself and checks this against it (`result.rs`).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ResultSaveArgs {
+    #[serde(default)]
+    pub best_lap_ms: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ResultIdArgs {
+    pub result_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LapBoardArgs {
+    pub track_id: String,
+    pub class: String,
+    pub limit: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DriverResultsArgs {
+    pub player: String,
+    pub limit: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RaceSignaturesArgs {
+    pub lobbies: Vec<String>,
 }
 
 /// Most agents one `player_names` may ask about (the DNA's own limit).
@@ -247,9 +286,19 @@ pub enum Command {
     PlayerNameSet { name: String },
     /// The names of these agents.
     PlayerNames { agents: Vec<String> },
+    /// Save this player's result of the race that just ended.
+    ResultSave { best_lap_ms: Option<u32> },
+    /// How many other computers have checked a saved result.
+    ResultChecks { result_id: String },
+    /// Each driver's fastest lap on a course.
+    LapBoard { track_id: String, class: String, limit: u32 },
+    /// One driver's latest saved results.
+    DriverResults { player: String, limit: u32 },
+    /// Who signed the finishing order of these races (lobby ids).
+    RaceSignatures { lobbies: Vec<String> },
 }
 
-pub const COMMANDS: [&str; 17] = [
+pub const COMMANDS: [&str; 22] = [
     "net_init",
     "lobby_create",
     "lobby_list",
@@ -267,6 +316,11 @@ pub const COMMANDS: [&str; 17] = [
     "online_count",
     "player_name_set",
     "player_names",
+    "result_save",
+    "result_checks",
+    "lap_board",
+    "driver_results",
+    "race_signatures",
 ];
 
 impl Command {
@@ -330,6 +384,23 @@ impl Command {
                     return Err(IpcError::new(IpcErrorCode::BadRequest, format!("{command}: at most {MAX_PLAYER_NAMES} agents")));
                 }
                 Self::PlayerNames { agents }
+            }
+            "result_save" => Self::ResultSave { best_lap_ms: typed::<ResultSaveArgs>(command, args)?.best_lap_ms },
+            "result_checks" => Self::ResultChecks { result_id: typed::<ResultIdArgs>(command, args)?.result_id },
+            "lap_board" => {
+                let a: LapBoardArgs = typed(command, args)?;
+                Self::LapBoard { track_id: a.track_id, class: a.class, limit: a.limit.min(MAX_LIST_LIMIT) }
+            }
+            "driver_results" => {
+                let a: DriverResultsArgs = typed(command, args)?;
+                Self::DriverResults { player: a.player, limit: a.limit.min(MAX_LIST_LIMIT) }
+            }
+            "race_signatures" => {
+                let lobbies = typed::<RaceSignaturesArgs>(command, args)?.lobbies;
+                if lobbies.len() > holochain_moq_kart_records::MAX_SIGNATURE_RACES {
+                    return Err(IpcError::new(IpcErrorCode::InvalidInput, "too many races"));
+                }
+                Self::RaceSignatures { lobbies }
             }
             "race_start" => Self::RaceStart { lobby_id: typed::<LobbyIdArgs>(command, args)?.lobby_id },
             "race_get" => Self::RaceGet { lobby_id: typed::<LobbyIdArgs>(command, args)?.lobby_id },

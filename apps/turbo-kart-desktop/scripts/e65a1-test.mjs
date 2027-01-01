@@ -251,7 +251,8 @@ try {
       phases.map((p) => `${p.label.split(' ')[1] || p.label}: stalls ${p.aliceStalls}, max gap ${p.aliceMaxGapMs == null ? 'n/a' : p.aliceMaxGapMs.toFixed(0)} ms, ${p.maxKartSpeedSeenOnHost.toFixed(0)} m/s`).join('; '));
     // The race still runs to an agreed finish.
     const deadline = Date.now() + Number(LAPS) * 95_000 + 200_000;
-    for (;;) { const [a, b] = await Promise.all([prog(alice), prog(bob)]); if (a && b && a.ended && b.ended) break; if (Date.now() > deadline) throw new Error('race did not complete'); await sleep(500); }
+    let zome1 = zome0; // the last look before the finish: after it, each app saves its player's result on Holochain
+    for (;;) { const [a, b] = await Promise.all([prog(alice), prog(bob)]); if (a && b && a.ended && b.ended) break; if (!a?.ended && !b?.ended) zome1 = await Promise.all([session(alice), session(bob)]); if (Date.now() > deadline) throw new Error('race did not complete'); await sleep(500); }
     await sleep(1200);
     const end = await Promise.all([net(alice), net(bob)]);
     const [A, B] = end.map((x) => x.progress);
@@ -261,7 +262,6 @@ try {
     check('B-standings-agree', common.length > 0.8 * B.history.length && mism.length === 0, `${common.length} common sequences, ${mism.length} differ`);
     const key = (x) => x.results.map((q) => `${q.place}:${q.index}:${q.time}:${q.state}`).join(' ');
     check('B-same-finish-order-and-completion', A.status === 'completed' && B.status === 'completed' && key(A) === key(B), A.results.map((q) => `P${q.place} ${q.name} ${q.time != null ? q.time.toFixed(3) : q.state}`).join(', '));
-    const zome1 = await Promise.all([session(alice), session(bob)]);
     check('B-zero-zome-calls-while-racing', zome0.every((s, i) => s.zome_calls === zome1[i].zome_calls), `${zome0.map((s) => s.zome_calls).join('/')} → ${zome1.map((s) => s.zome_calls).join('/')}`);
     const memA = await alice.main(`async (E) => E.app.getAppMetrics().reduce((n, m) => n + m.memory.workingSetSize, 0)`);
     metrics.hostWindowMemoryMB = Math.round(memA / 1024);

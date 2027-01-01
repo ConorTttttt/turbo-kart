@@ -7,6 +7,7 @@
 pub mod conductor;
 pub mod protocol;
 pub mod server;
+pub mod result;
 pub mod slot;
 pub mod transport;
 

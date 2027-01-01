@@ -10,13 +10,17 @@
 //! directory by the client and composed with `get_lobby`'s snapshot.
 
 use hdk::prelude::*;
+use holochain_moq_kart_records::{
+    DriverResult, DriverResultsInput, LapBoardInput, LapRecord, ResultChecks, MAX_DRIVER_RESULTS,
+    MAX_LAP_BOARD, MAX_LAP_SCAN,
+};
 use holochain_moq_turbo_kart::{
     self as kart, CreateLobbyInput, JoinLobbyInput, JoinRecord, LeaderboardEntry, LeaderboardInput,
     LeaveRecord, Lobby, LobbyAccess, LobbyId, LobbyJoin, LobbyLeave, LobbySnapshot, LobbyState,
     LobbyStatus, LobbySummary, RaceResult, StatusRecord,
 };
 use turbo_kart_integrity::{
-    EntryTypes, LinkTypes, LobbyEntry, LobbyJoinEntry, LobbyLeaveEntry, LobbyStatusEntry,
+    EntryTypes, LinkTypes, UnitEntryTypes, LobbyEntry, LobbyJoinEntry, LobbyLeaveEntry, LobbyStatusEntry,
     RaceResultEntry, RaceSetupEntry,
 };
 
@@ -291,12 +295,30 @@ pub fn set_lobby_status(status: LobbyStatus) -> ExternResult<ActionHash> {
     add_status(status)
 }
 
+/// The caller's own result for `race_id`, from their local chain.
+fn own_result(race_id: &str) -> ExternResult<Option<ActionHash>> {
+    let filter = ChainQueryFilter::new()
+        .entry_type(UnitEntryTypes::RaceResultEntry.try_into()?)
+        .include_entries(true);
+    for record in query(filter)? {
+        let entry: Option<RaceResultEntry> = record.entry().to_app_option().map_err(guest)?;
+        if entry.is_some_and(|e| e.result.race_id == race_id) {
+            return Ok(Some(record.action_address().clone()));
+        }
+    }
+    Ok(None)
+}
+
 /// Publish the caller's own result for a race: indexed under the caller's
 /// agent and, with a best lap, on the track's leaderboard band. Self-reported:
-/// validation only rejects impossible values.
+/// validation only rejects impossible values. Saving a race again returns the
+/// result already on the caller's chain (a retry after a timeout is safe).
 #[hdk_extern]
 pub fn publish_result(result: RaceResult) -> ExternResult<ActionHash> {
     let me = agent_info()?.agent_initial_pubkey;
+    if let Some(saved) = own_result(&result.race_id)? {
+        return Ok(saved);
+    }
     let lap = result.best_lap_ms;
     let lobby_ref = lobby_hash(&result.lobby)?;
     let hash = create_entry(EntryTypes::RaceResultEntry(RaceResultEntry { result }))?;
@@ -419,4 +441,158 @@ pub fn start_race(input: kart::race::StartRaceInput) -> ExternResult<kart::race:
     add_status(LobbyStatus { lobby: input.lobby, state: LobbyState::Starting, race_id: Some(setup.race_id.clone()) })?;
     let record = get(hash.clone(), GetOptions::local())?.ok_or_else(|| guest("race record unavailable"))?;
     Ok(kart::race::RaceRecord { action: hash.to_string(), started_at_ms: record.action().timestamp().as_millis(), setup })
+}
+
+/// Each driver's fastest lap on one course and speed class, fastest first.
+///
+/// Reads the same `LeaderboardBand` index as `get_leaderboard`. Two honest-reader
+/// checks on top of validation, which cannot make them: the lobby must have
+/// locked exactly this race, and the driver must be in its roster. Lap times
+/// stay each driver's own claim within the course's limits.
+#[hdk_extern]
+pub fn get_lap_board(input: LapBoardInput) -> ExternResult<Vec<LapRecord>> {
+    let t = kart::track(&input.track_id)
+        .ok_or_else(|| guest(format!("unknown track {:?}", input.track_id)))?;
+    if !kart::CLASSES.contains(&input.class.as_str()) {
+        return Err(guest(format!("unknown class {:?}", input.class)));
+    }
+    let limit = input.limit.min(MAX_LAP_BOARD) as usize;
+    let mut out: Vec<LapRecord> = Vec::new();
+    let mut scanned = 0usize;
+    let first = kart::leaderboard_band(t.min_lap_ms);
+    let last = kart::leaderboard_band(kart::MAX_LAP_MS);
+    'bands: for band in first..=last {
+        if out.len() >= limit {
+            break;
+        }
+        let path = kart::leaderboard_path(t.id, band);
+        let mut ranked: Vec<(u32, Timestamp, AgentPubKey, ActionHash)> = Vec::new();
+        for link in get_links(
+            LinkQuery::try_new(path_hash(path)?, LinkTypes::LeaderboardBand)?,
+            GetStrategy::default(),
+        )? {
+            let (Ok(tag), Some(h)) = (
+                <[u8; 4]>::try_from(link.tag.0.as_slice()),
+                link_target_action(&link),
+            ) else {
+                continue;
+            };
+            ranked.push((u32::from_be_bytes(tag), link.timestamp, link.author, h));
+        }
+        ranked.sort();
+        for (lap_ms, _, author, h) in ranked {
+            if out.len() >= limit || scanned >= MAX_LAP_SCAN {
+                break 'bands;
+            }
+            // Validation binds the link's author to the result's.
+            let player = author.to_string();
+            if out.iter().any(|r| r.player == player) {
+                continue;
+            }
+            scanned += 1;
+            let Some((_, at_ms, e)) = fetch_timed::<RaceResultEntry>(h.clone())? else {
+                continue;
+            };
+            let r = e.result;
+            // A lobby with a broken or missing race costs its own row, not the board.
+            let Ok(Some(race)) = get_race(r.lobby.clone()) else {
+                continue;
+            };
+            let setup = race.setup;
+            if setup.race_id != r.race_id
+                || setup.config.class != input.class
+                || !setup.participants.iter().any(|p| p.member.player == r.player)
+            {
+                continue;
+            }
+            out.push(LapRecord {
+                player: r.player,
+                character_id: r.character_id,
+                lap_ms,
+                result_id: h.to_string(),
+                at_ms,
+            });
+        }
+    }
+    Ok(out)
+}
+
+/// One driver's latest saved results, newest first, each with its race.
+/// Left out: results the lobby's locked race does not include the driver in,
+/// and anything but the first result they saved for a race.
+#[hdk_extern]
+pub fn get_driver_results(input: DriverResultsInput) -> ExternResult<Vec<DriverResult>> {
+    let driver = AgentPubKey::try_from(input.player.as_str())
+        .map_err(|_| guest(format!("{:?} is not a player", input.player)))?;
+    let limit = input.limit.min(MAX_DRIVER_RESULTS) as usize;
+    let mut out: Vec<DriverResult> = Vec::new();
+    for link in links_newest_first(driver, LinkTypes::AgentToResult)?
+        .into_iter()
+        .take(limit)
+    {
+        let Some(h) = link_target_action(&link) else {
+            continue;
+        };
+        let Some((author, at_ms, e)) = fetch_timed::<RaceResultEntry>(h.clone())? else {
+            continue;
+        };
+        let r = e.result;
+        if author.to_string() != input.player {
+            continue;
+        }
+        let Ok(Some(race)) = get_race(r.lobby.clone()) else {
+            continue;
+        };
+        let setup = race.setup;
+        let (me, rivals): (Vec<_>, Vec<_>) = setup
+            .participants
+            .into_iter()
+            .map(|p| p.member.player)
+            .partition(|p| *p == input.player);
+        if setup.race_id != r.race_id || me.is_empty() {
+            continue;
+        }
+        // Older ones come later here, so an earlier result replaces a later one.
+        out.retain(|o| o.race_id != r.race_id);
+        out.push(DriverResult {
+            result_id: h.to_string(),
+            race_id: r.race_id,
+            lobby: r.lobby,
+            at_ms,
+            track_id: setup.config.track_id,
+            class: setup.config.class,
+            laps: setup.config.laps,
+            character_id: r.character_id,
+            place: r.place,
+            finish_ms: r.finish_ms,
+            best_lap_ms: r.best_lap_ms,
+            rivals,
+        });
+    }
+    Ok(out)
+}
+
+/// How many other players' computers validated this result and signed a
+/// receipt for it. Receipts exist only on the computer that saved it.
+#[hdk_extern]
+pub fn get_result_checks(result_id: String) -> ExternResult<ResultChecks> {
+    let hash = turbo_kart_integrity::parse_action_hash(&result_id)
+        .ok_or_else(|| guest(format!("{result_id:?} is not a result id")))?;
+    let me = agent_info()?.agent_initial_pubkey;
+    let mut validators: Vec<AgentPubKey> = Vec::new();
+    for set in get_validation_receipts(GetValidationReceiptsInput::new(hash))? {
+        for receipt in set.receipts {
+            if receipt.validation_status != ValidationStatus::Valid {
+                continue;
+            }
+            for v in receipt.validators {
+                if v != me && !validators.contains(&v) {
+                    validators.push(v);
+                }
+            }
+        }
+    }
+    Ok(ResultChecks {
+        validators: validators.len() as u32,
+    })
 }

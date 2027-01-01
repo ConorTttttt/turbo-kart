@@ -5,17 +5,20 @@ import yaml from 'js-yaml';
 import * as childProcess from 'child_process';
 import { HolochainVersion, KangarooEmitter } from './eventEmitter';
 import split from 'split';
-import { AdminWebsocket, AppInfo, encodeHashToBase64 } from '@holochain/client';
+import { AdminWebsocket, AgentPubKey, AppInfo, encodeHashToBase64 } from '@holochain/client';
 import { KangarooFileSystem } from './filesystem';
 import {
   BOOTSTRAP_BACKOFF_MAX_MS,
   CONDUCTOR_CONFIG_TEMPLATE,
   EXPECTED_DNA_HASHES_PATH,
+  EXPECTED_RESULTS_HASH_PATH,
   HAPP_APP_ID,
   HAPP_PATH,
   KANGAROO_CONFIG,
   PLATFORM_APP_ID,
   PLATFORM_HAPP_PATH,
+  RESULTS_APP_ID,
+  RESULTS_HAPP_PATH,
 } from './const';
 import { app } from 'electron';
 import path from 'path';
@@ -254,9 +257,45 @@ export class HolochainManager {
       rememberCoordinators(appliedFile, Object.fromEntries(readCoordinators(happPath).map((c) => [c.role, c.digest])));
       changed = true;
     }
+    await this.installResults(byId.get(RESULTS_APP_ID), agentKey, appliedFile);
     this.installedApps = await this.adminWebsocket.listApps({});
     this.checkDnaHashes();
     if (changed) this.kangarooEmitter.emitHappInstalled();
+  }
+
+  /**
+   * The signed-results app, under the same agent key. Racing does not need it,
+   * so nothing here stops the start: a failure is logged and tried again next
+   * time. One whose DNA is not the expected one stays disabled.
+   */
+  async installResults(present: AppInfo | undefined, agentKey: AgentPubKey, appliedFile: string) {
+    if (!fs.existsSync(RESULTS_HAPP_PATH)) return;
+    try {
+      const app =
+        present ??
+        (await this.adminWebsocket.installApp({
+          agent_key: agentKey,
+          installed_app_id: RESULTS_APP_ID,
+          source: { type: 'path', value: RESULTS_HAPP_PATH },
+        }));
+      const expected: Record<string, string> = JSON.parse(fs.readFileSync(EXPECTED_RESULTS_HASH_PATH, 'utf-8'));
+      for (const [role, hash] of Object.entries(expected)) {
+        const cell = app.cell_info[role]?.find((c) => c.type === 'provisioned');
+        const actual = cell && encodeHashToBase64(cell.value.cell_id[0]);
+        if (actual === hash) continue;
+        if (app.status.type === 'enabled') await this.adminWebsocket.disableApp({ installed_app_id: RESULTS_APP_ID });
+        throw new Error(`DNA hash mismatch for role ${role}: expected ${hash}, got ${actual}`);
+      }
+      // First: the coordinators of a disabled app cannot be updated.
+      if (app.status.type !== 'enabled') await this.adminWebsocket.enableApp({ installed_app_id: RESULTS_APP_ID });
+      if (present) {
+        await updateCoordinators(this.adminWebsocket, app, RESULTS_HAPP_PATH, appliedFile);
+      } else {
+        rememberCoordinators(appliedFile, Object.fromEntries(readCoordinators(RESULTS_HAPP_PATH).map((c) => [c.role, c.digest])));
+      }
+    } catch (e) {
+      console.error(`Signed results are off: ${e instanceof Error ? e.message : e}`);
+    }
   }
 
   /** Refuses to run against DNAs other than the expected production ones. */
