@@ -104,7 +104,7 @@ async function newRace(alice, bob, n, laps = LAPS) {
     // E6.INTERNET.2: NEW LOBBY on the results screen already opened Multiplayer.
     if (await d.page(`!!document.querySelector('.multiplayer-screen.active [data-action=create]')`)) continue;
     if ((await gameState(d)) !== 'title') { await d.page(`window.__game.goToTitle(); true`); await until(`${d.name} title`, () => gameState(d), (s) => s === 'title', 30_000); }
-    await click(d, '[data-action=multiplayer]'); await waitText(d, 'lobbies');
+    await click(d, '[data-action=multiplayer]'); await d.page(`document.body.dataset.entry = 'manual'; true`); await waitText(d, 'lobbies');
   }
   await act(alice, '.multiplayer-screen [data-action=create]');
   await fields(alice, { name: `E65A-${run}-${n}`, capacity: '2', class: '100cc', laps: String(laps), character_id: 'rex' });
@@ -332,19 +332,20 @@ try {
   check('progress-rates', r.hostPublishedHz >= 8 && r.peerReceivedHz >= 6, `host ${r.hostPublishedHz.toFixed(1)} snapshots/s, Bob receives ${r.peerReceivedHz.toFixed(1)}/s; ${r.eventsPublished} events published, ${r.eventsReceived} received`);
   check('zero-zome-calls-while-racing', zomeBefore.every((s, i) => s.zome_calls === zomeAfter[i].zome_calls), `zome calls ${zomeBefore.map((s) => s.zome_calls).join('/')} → ${zomeAfter.map((s) => s.zome_calls).join('/')} over ${((tEnd - tRealtime) / 1000).toFixed(0)} s`);
   check('bounded-queues', r.pending.every((p) => p <= 14) && r.buffers.flat().every((b) => b <= 32), `pending ${r.pending.join('/')}; buffers ≤ ${Math.max(...r.buffers.flat())}`);
-  // 26 (E6.INTERNET.2): both leave through the results screen's NEW LOBBY button:
-  // the session is closed and confirmed, then Multiplayer opens (never the old lobby).
+  // 26: both choose RACE AGAIN on the results screen: each session is closed and
+  // confirmed, the host opens a new lobby, and Bob finds it and joins by himself.
+  const oldLobby = (await session(alice)).lobby_id;
   const labels = await Promise.all([alice, bob].map((d) => d.page(`[document.querySelector('.res-buttons [data-act=restart]').textContent, document.querySelector('.res-note').textContent]`)));
-  check('26a-results-button-names-the-next-action', labels.every(([b, n]) => b === 'NEW LOBBY' && /new lobby/.test(n)), JSON.stringify(labels[0]));
+  check('26a-results-button-names-the-next-action', labels.every(([b, n]) => b === 'RACE AGAIN' && /next lobby/.test(n)), JSON.stringify(labels[0]));
   const tLeave = Date.now();
   for (const d of [alice, bob]) await click(d, '.res-buttons [data-act=restart]');
-  await until('both in Multiplayer', async () => Promise.all([alice, bob].map((d) => d.page(`!!document.querySelector('.multiplayer-screen.active [data-action=create]')`))), (v) => v.every(Boolean), 30_000);
+  const nextIds = await until('both in the next lobby', async () => Promise.all([alice, bob].map((d) => d.page(`document.querySelector('.multiplayer-screen.active .mp-membership') && document.querySelector('.mp-id').dataset.lobbyId`))), (v) => v[0] && v[0] === v[1], 120_000);
   const leaveMs = Date.now() - tLeave;
   const left = await Promise.all([session(alice), session(bob)]).catch((e) => [{ state: String(e) }, {}]);
-  const banners = await Promise.all([alice, bob].map((d) => d.page(`document.querySelector('.mp-banner')?.textContent || ''`)));
   check('26-both-leave-cleanly', (await Promise.all([net(alice), net(bob)])).every((x) => x == null) && left.every((s) => s && s.state === 'disconnected' && s.realtime_active === false),
     `${left.map((s) => s && s.state).join('/')}; realtime_active ${left.map((s) => s && s.realtime_active).join('/')}; ${leaveMs} ms`);
-  check('26b-multiplayer-opened-with-confirmed-cleanup', banners.every((b) => /Previous race closed/.test(b)) && leaveMs < 10_000, banners[0]);
+  check('26b-same-group-in-a-new-lobby', nextIds[0] !== oldLobby, `${leaveMs} ms`);
+  for (const d of [bob, alice]) { await act(d, '.multiplayer-screen [data-action=back]'); await waitText(d, 'lobbies'); }
   // E6.INTERNET.2: diagnostics are in each profile's durable log (not only the terminal).
   const diagLines = [alice, bob].map((d) => {
     const logs = [];

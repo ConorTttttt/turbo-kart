@@ -102,7 +102,7 @@ async function newRace(alice, bob, n, laps = LAPS) {
   currentLobby = null;
   for (const d of [alice, bob]) {
     if ((await gameState(d)) !== 'title') { await d.page(`window.__game.goToTitle(); true`); await until(`${d.name} title`, () => gameState(d), (s) => s === 'title', 30_000); }
-    await click(d, '[data-action=multiplayer]'); await waitText(d, 'lobbies');
+    await click(d, '[data-action=multiplayer]'); await d.page(`document.body.dataset.entry = 'manual'; true`); await waitText(d, 'lobbies');
   }
   await act(alice, '.multiplayer-screen [data-action=create]');
   await fields(alice, { name: `E65A-${run}-${n}`, capacity: '2', class: '100cc', laps: String(laps), character_id: 'rex' });

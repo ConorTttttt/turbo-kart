@@ -151,6 +151,12 @@ impl Backend for NetSlot {
                 }
                 return Ok((json(self.net()?.result_checks(result_id).await?)?, None));
             },
+            Command::SessionStartNow => {
+                let slot=self.session.lock().await;
+                let s=slot.as_ref().ok_or_else(|| IpcError::new(IpcErrorCode::NotInitialised,"no realtime session"))?;
+                s.race.as_ref().ok_or_else(|| "race control unavailable".to_string()).and_then(|r| r.start_now()).map_err(|e| IpcError::new(IpcErrorCode::NotHost,e))?;
+                return Ok((s.status(self.parts.zome_calls.load(Ordering::Relaxed)),None));
+            },
             Command::SessionStatus => {
                 let slot=self.session.lock().await;
                 return Ok((slot.as_ref().map(|s| s.status(self.parts.zome_calls.load(Ordering::Relaxed))).unwrap_or_else(|| self.disconnected()),None));
@@ -209,7 +215,7 @@ impl Backend for NetSlot {
                 let events = fresh.load(Ordering::SeqCst).then(|| net.lobby_events());
                 return Ok((json(status)?, events));
             }
-            Command::SessionStart { .. } | Command::SessionStatus | Command::SessionStop | Command::SessionReady | Command::ResultSave { .. } | Command::ResultChecks { .. } => unreachable!(),
+            Command::SessionStart { .. } | Command::SessionStatus | Command::SessionStop | Command::SessionReady | Command::SessionStartNow | Command::ResultSave { .. } | Command::ResultChecks { .. } => unreachable!(),
             Command::RaceStart { lobby_id } => json(self.net()?.race_start(&lobby_id).await?)?,
             Command::RaceGet { lobby_id } => json(self.net()?.race_get(&lobby_id).await?)?,
             Command::LobbyCreate(r) => json(self.net()?.lobby_create(r).await?)?,

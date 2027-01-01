@@ -267,6 +267,8 @@ pub enum Command {
     SessionStop,
     /// E6.4: the renderer's race scene is loaded (readiness for the start schedule).
     SessionReady,
+    /// Host: start without the players who are not ready yet.
+    SessionStartNow,
     /// Count this player as online (main's timer only; not a renderer channel).
     OnlineMark,
     /// How many other players are online.
@@ -285,7 +287,7 @@ pub enum Command {
     DriverResults { player: String, limit: u32 },
 }
 
-pub const COMMANDS: [&str; 20] = [
+pub const COMMANDS: [&str; 21] = [
     "net_init",
     "lobby_create",
     "lobby_list",
@@ -298,6 +300,7 @@ pub const COMMANDS: [&str; 20] = [
     "session_status",
     "session_stop",
     "session_ready",
+    "session_start_now",
     "online_mark",
     "online_count",
     "player_name_set",
@@ -359,6 +362,7 @@ impl Command {
             "session_status" => { typed::<Empty>(command,args)?; Self::SessionStatus },
             "session_stop" => { typed::<Empty>(command,args)?; Self::SessionStop },
             "session_ready" => { typed::<Empty>(command,args)?; Self::SessionReady },
+            "session_start_now" => { typed::<Empty>(command,args)?; Self::SessionStartNow },
             "online_mark" => { typed::<Empty>(command,args)?; Self::OnlineMark },
             "online_count" => { typed::<Empty>(command,args)?; Self::OnlineCount },
             "player_name_set" => Self::PlayerNameSet { name: typed::<PlayerNameArgs>(command, args)?.name },

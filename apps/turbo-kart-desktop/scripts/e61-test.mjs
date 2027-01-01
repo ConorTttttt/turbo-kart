@@ -139,7 +139,7 @@ try {
 
   for (const d of [alice, bob]) {
     check(`${d.name}-multiplayer-entry`, await d.page(`!document.querySelector('[data-action=multiplayer]').disabled`));
-    await click(d, '[data-action=multiplayer]');
+    await click(d, '[data-action=multiplayer]'); await d.page(`document.body.dataset.entry = 'manual'; true`);
     await waitText(d, 'No public lobbies yet');
     check(`${d.name}-empty-list`, true);
   }
@@ -178,7 +178,7 @@ try {
   await screenshot(alice, 'two-member-room');
   await bob.main(`async E => { const w = E.BrowserWindow.getAllWindows().find(w => w.webContents.getURL().startsWith('webhapp://')); w.webContents.reload(); return true; }`);
   await until('Bob reload title', () => bob.page(`!!document.querySelector('.title-screen.active')`));
-  await click(bob, '[data-action=multiplayer]');
+  await click(bob, '[data-action=multiplayer]'); await bob.page(`document.body.dataset.entry = 'manual'; true`);
   await until('Bob rejoin row', () => bob.page(`!!document.querySelector('[data-lobby-id="${lobbyId}"] [data-action=join]:not(:disabled)')`));
   await click(bob, `[data-lobby-id="${lobbyId}"] [data-action=join]`); await fields(bob, { character_id: 'zippy' }); await click(bob, '.multiplayer-screen [data-action=submit]');
   await waitText(bob, 'You are an active member');
@@ -189,7 +189,7 @@ try {
 
   const carol = desktopIn('carol', 'c', output, url); desktops.push(carol);
   await carol.start(); identities.carol = await carol.identity(expected); await ready([alice, bob, carol], 'capacity');
-  await click(carol, '[data-action=multiplayer]');
+  await click(carol, '[data-action=multiplayer]'); await carol.page(`document.body.dataset.entry = 'manual'; true`);
   await until('Carol full row', () => carol.page(`(() => { const r = document.querySelector('[data-lobby-id="${lobbyId}"]'); return r?.textContent.includes('Full') && !r.querySelector('[data-action=join]').disabled; })()`));
   check('full-browser', true);
   await click(carol, `[data-lobby-id="${lobbyId}"] [data-action=join]`); await fields(carol, { character_id: 'bella' }); await click(carol, '.multiplayer-screen [data-action=submit]');
@@ -231,7 +231,7 @@ try {
   const restoredReply = await until('Bob restored race read', () => bob.call('raceGet', lobbyId), value => value.ok && value.value.race);
   const restored = restoredReply.value.race;
   check('desktop-restart-same-admission', JSON.stringify(restored) === JSON.stringify(a));
-  await click(bob, '[data-action=multiplayer]');
+  await click(bob, '[data-action=multiplayer]'); await bob.page(`document.body.dataset.entry = 'manual'; true`);
   await until('Bob browser idle', () => bob.page(`document.querySelector('.multiplayer-screen').getAttribute('aria-busy') !== 'true'`));
   await click(bob, '[data-action=invitation]'); await fields(bob, { lobby_id: lobbyId });
   await click(bob, '[data-action=check]'); await waitText(bob, 'Admission locked');

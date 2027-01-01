@@ -268,7 +268,7 @@ impl<T: MeshTransport> HostSession<T> {
             let mut sub =
                 shared
                     .mesh
-                    .subscribe(m, track(CONTROL_TRACK), DeliveryMode::ReliableOrdered)?;
+                    .subscribe_early(m, track(CONTROL_TRACK), DeliveryMode::ReliableOrdered)?;
             let (sh, from) = (shared.clone(), m.clone());
             shared.spawn(async move {
                 while let Ok(Some(b)) = sub.recv().await {

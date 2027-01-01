@@ -14,6 +14,12 @@
   was on. Test with two real conductors: `yarn test:records`.
 - Driver profiles: from Lap Records, open any driver (or yourself) to see their latest online
   races, wins, podiums, best laps and the record against rivals. New call `driverResults`.
+- Races start by themselves: once the host starts, everyone connects without pressing
+  Enter race. A player who cannot connect, or whose clock cannot be synchronised, no longer
+  stops the others. The host can start without them after a few seconds (new call
+  `sessionStartNow`); otherwise the race goes ahead without them after about 3 minutes.
+- RACE AGAIN on the results screen keeps the group together: the host opens a new lobby with
+  the same settings and the others find it on Holochain and join.
 - Same network as 0.5.0 (no DNA change). A player with an older build shows by character name.
 - An installed profile gets the coordinator zomes its new version came with, at start. Before,
   new functions reached only fresh installs.

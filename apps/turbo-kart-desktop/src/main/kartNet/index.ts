@@ -32,6 +32,7 @@ export const KART_NET_CHANNELS: Record<string, CommandName> = {
   'kart-net:session-status': 'session_status',
   'kart-net:session-stop': 'session_stop',
   'kart-net:session-ready': 'session_ready',
+  'kart-net:session-start-now': 'session_start_now',
   'kart-net:online-count': 'online_count',
   'kart-net:player-name-set': 'player_name_set',
   'kart-net:player-names': 'player_names',
