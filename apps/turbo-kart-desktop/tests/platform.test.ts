@@ -19,7 +19,7 @@ test('without realtime: lobby create/join and race start/entry are refused with 
   }
 });
 
-test('with realtime (Linux, macOS): nothing is refused, so Unix behaviour is unchanged', () => {
+test('with realtime (Linux, macOS, Windows): nothing is refused', () => {
   for (const c of COMMANDS) assert.equal(unsupportedCommand(c, true), null, c);
-  assert.equal(REALTIME_AVAILABLE, process.platform !== 'win32');
+  assert.equal(REALTIME_AVAILABLE, true);
 });

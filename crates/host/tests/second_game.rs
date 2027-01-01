@@ -36,6 +36,7 @@ fn cfg() -> HostConfig {
         failure_timeout: Duration::from_secs(1),
         succession_timeout: Duration::from_secs(3),
         join_timeout: Duration::from_secs(3),
+        isolated_timeout: None,
     }
 }
 

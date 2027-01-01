@@ -59,7 +59,7 @@ fn dial_failure(peer: &str, d: &holochain_moq_mesh::InitialDialStats) -> SetupFa
             reason: format!("could not reach {} after {} attempt(s){} (last error: {last}). The other player may not have pressed Enter race yet, or no network path was found", short(peer), d.attempts, if d.deadline_exceeded { " before the dial deadline" } else { "" }) }
     }
 }
-fn track(lane: u8) -> TrackName {
+pub(crate) fn track(lane: u8) -> TrackName {
     TrackName::new(match lane { 1 => "e62-test-latest", 2 => "e62-test-events", 3 => "e62-test-host", KART_LANE => "state", _ => "e62-test-admission" }).unwrap()
 }
 
@@ -170,8 +170,7 @@ impl Session {
         let mesh = Arc::new(mesh);
         let latest = mesh.publish(track(1), mode(1)).map_err(fail)?;
         let events = mesh.publish(track(2), mode(2)).map_err(fail)?;
-        // Only the frozen initial host owns this diagnostic source. This is
-        // not an AI/gameplay track or an alternative host migration protocol.
+        // Only the host owns this source; one that takes over opens its own (see `send`).
         let host = if auth.is_host() { Some(mesh.publish_ai(0, track(3), mode(3)).map_err(fail)?) } else { None };
         let mut hello = mesh.publish(track(0), mode(0)).map_err(fail)?;
         // E6.3: this player's own WP3 kart state, on its authenticated source only.
@@ -305,9 +304,14 @@ impl Session {
         match packet.lane {
             1 => self.latest.send(packet.payload.clone()).map_err(fail),
             2 => self.events.send(packet.payload.clone()).map_err(fail),
-            3 => self.host.as_mut().ok_or_else(|| IpcError::new(IpcErrorCode::NotHost, "host-owned source refused"))?.send(packet.payload.clone()).map_err(fail),
+            3 => {
+                let host = match &self.race { Some(r) => r.is_host_now(&self.admission), None => self.admission.local == self.admission.host };
+                if !host { return Err(IpcError::new(IpcErrorCode::NotHost, "host-owned source refused")); }
+                if self.host.is_none() { self.host = Some(self.mesh.publish_ai(0, track(3), mode(3)).map_err(fail)?); }
+                self.host.as_mut().expect("opened above").send(packet.payload.clone()).map_err(fail)
+            }
             AI_LANE => {
-                // Only the admission's (epoch-1) host, only its grid's AI slots, only valid WP3 state.
+                // Only the current host, only its grid's AI slots, only valid WP3 state.
                 let race = self.race.as_ref().ok_or_else(|| IpcError::new(IpcErrorCode::NotHost, "race control unavailable"))?;
                 race.publish_ai(&self.admission, packet.member, &packet.payload).map_err(|e| IpcError::new(IpcErrorCode::NotHost, e))
             }
@@ -317,7 +321,7 @@ impl Session {
                 race.publish_ai_bundle(&self.admission, &packet.payload).map_err(|e| IpcError::new(IpcErrorCode::NotHost, e))
             }
             PROGRESS_LANE => {
-                // E6.5a: only the admission's host, only a valid, forward-only snapshot.
+                // E6.5a: only the current host, only a valid, forward-only snapshot.
                 let race = self.race.as_ref().ok_or_else(|| IpcError::new(IpcErrorCode::NotHost, "race control unavailable"))?;
                 race.publish_progress(&self.admission, &packet.payload).map_err(|e| IpcError::new(IpcErrorCode::NotHost, e))
             }
@@ -659,6 +663,58 @@ mod tests {
         // The peer still holds the last valid standings, never a forged one.
         assert_eq!(held(),Some(u64::from(lap_seq)));
         a.stop().await;b.stop().await;for (_,t) in bound {t.close().await;}
+    }
+    /// The host leaves mid-race: the two others agree on who runs it, are told before anything else
+    /// arrives from the new host, and its AI, progress and cup state reach the other one. Twice over.
+    #[tokio::test(flavor="multi_thread",worker_threads=4)]
+    async fn another_player_takes_over_when_the_host_leaves() {
+        use crate::binary::{HOST_LANE,PROGRESS_LANE,PROGRESS_EVENT_LANE};
+        use crate::progress::{event_kind,BODY_LEN};
+        let bound=bound_real_n(3).await;let mut all=Vec::new();
+        for (agent,t) in &bound { let (tx,rx)=mpsc::channel(4096);all.push((agent.clone(),Session::start(t.endpoint(),admission(agent,&bound),1,tx).unwrap(),rx)); }
+        for (_,s,_) in &all { let r=s.race.as_ref().unwrap();r.renderer_ready();r.disable_clock_check(); }
+        let mut schedule=serde_json::Value::Null;
+        for (_,s,_) in &all { schedule=race_until(s,"schedule",|r| r["schedule"].is_object()).await["schedule"].clone(); }
+        // 'progress_body' is a two-human grid; here the third place is a human too.
+        let body=|seq:u32| { let mut b=progress_body(seq,1000+seq,0,0,0);b.racers[2].kind=0;b.encode() };
+        let pkt=|lane:u8,id:u32,payload:Vec<u8>|Packet{kind:1,lane,member:0,code:0,id,generation:1,seq:0,race:"a".repeat(32),payload};
+        let mut host=bound[0].0.clone();
+        for epoch in 1..=3u32 {
+            if epoch>1 {
+                let at=all.iter().position(|(a,_,_)| *a==host).unwrap();
+                all.remove(at).1.stop().await;
+                let left:std::collections::BTreeSet<String>=all.iter().map(|(a,_,_)| a.clone()).collect();
+                host=left.first().unwrap().clone();
+                for (me,s,rx) in &mut all {
+                    let r=race_until(s,"takeover",|r| r["epoch"]==epoch).await;
+                    assert_eq!((r["host"].as_str(),r["is_host"].as_bool(),r["host_lost"].is_null()),(Some(host.as_str()),Some(*me==host),true),"{r}");
+                    assert_eq!(r["schedule"],schedule,"the agreed start never changes");assert_ne!(r["phase"],"failed");
+                    // Nothing of the new host's before the news that it is the host.
+                    let news=tokio::time::timeout(Duration::from_secs(5),async {loop {
+                        let p=rx.recv().await.unwrap();
+                        if p.lane==AI_LANE {assert!(p.seq<u64::from(epoch));}
+                        if p.lane==PROGRESS_EVENT_LANE && p.payload[1]==event_kind::HOST {break p;}
+                    }}).await.unwrap();
+                    assert_eq!(bound[news.payload[2] as usize].0,host);assert_eq!(news.seq,u64::from(epoch));
+                }
+            }
+            let mut id=epoch*100_000;
+            // Only the host's renderer runs the race.
+            for (me,s,_) in &mut all { if *me!=host { for p in [pkt(AI_LANE,id+1,kart(1,0.0)),pkt(PROGRESS_LANE,id+2,body(epoch*100_000)),pkt(HOST_LANE,id+3,vec![1])] { assert_eq!(s.send(&p).unwrap_err().code,IpcErrorCode::NotHost); } } }
+            let mut got:std::collections::BTreeMap<String,std::collections::BTreeSet<u8>>=all.iter().filter(|(a,_,_)| *a!=host).map(|(a,_,_)| (a.clone(),Default::default())).collect();
+            tokio::time::timeout(Duration::from_secs(20),async {while got.values().any(|l| l.len()<3) {
+                for (me,s,_) in &mut all { if *me==host {
+                    // The new host's ticks start over: lower than the last one's.
+                    for (lane,payload) in [(AI_LANE,kart(id%100_000+10,1.0)),(PROGRESS_LANE,body(id)),(HOST_LANE,epoch.to_be_bytes().to_vec())] { id+=1;s.send(&pkt(lane,id,payload)).unwrap(); }
+                } }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                for (me,_,rx) in &mut all { if let Some(l)=got.get_mut(me) { while let Ok(p)=rx.try_recv() {
+                    let fresh=match p.lane { AI_LANE=>p.seq==u64::from(epoch), PROGRESS_LANE=>p.payload.len()==BODY_LEN && p.seq>=u64::from(epoch)*100_000, HOST_LANE=>p.payload==epoch.to_be_bytes() && bound[p.member as usize].0==host, _=>false };
+                    if fresh {l.insert(p.lane);}
+                } } }
+            }}).await.unwrap_or_else(|_| panic!("epoch {epoch}: {got:?}"));
+        }
+        for (_,s,_) in all {s.stop().await;}for (_,t) in bound {t.close().await;}
     }
     #[tokio::test(flavor="multi_thread",worker_threads=4)]
     async fn host_lost_before_the_start_fails_the_race_instead_of_rescheduling() {

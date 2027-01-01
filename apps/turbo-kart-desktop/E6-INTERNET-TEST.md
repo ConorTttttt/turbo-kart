@@ -49,7 +49,9 @@ preserved unchanged.
   http, credentials, query or fragment. Passed only to the sidecar.
 - **P2:** with it, the sidecar's persistent endpoint uses `DirectAndRelay`, which
   gives address discovery, hole punching and relay fallback. Its signed presence
-  advertises `relay:<url>` plus its addresses.
+  advertises `relay:<url>` plus its addresses. (Since changed: only `relay:<url>`,
+  so the public directory holds no IP addresses, and a player whose relay is down
+  cannot be reached until it is back; see the changelog.)
   - If the relay is unreachable at startup, the sidecar waits ≤ 10 s, logs it,
     continues (direct paths still work), and iroh retries in the background.
   - Without the flag, LAN mode is identical to v0.1.

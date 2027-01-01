@@ -7,11 +7,11 @@ import assert from 'node:assert/strict';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { SidecarHost, SidecarHostOptions, windowsPipeName } from '../src/main/kartNet/host';
+import { SidecarHost, SidecarHostOptions } from '../src/main/kartNet/host';
 import { isKartNetError } from '../src/main/kartNet/protocol';
 
 const FAKE = path.join(__dirname, 'fixtures', 'fake-sidecar.mjs');
-/** Unix sockets only exist off Windows; there every host uses the named-pipe channel. */
+/** Unix sockets only exist off Windows; there every host uses the stdio channel. */
 const UNIX = process.platform !== 'win32';
 
 // Every host a test made is stopped afterwards, pass or fail (no stray children).
@@ -247,68 +247,43 @@ test('E6.5a.1-R2: a session_start refused for a finished race, or with no locked
 });
 
 // ---------------------------------------------------------------- E7.WINDOWS.1
-// The pipe channel's acceptance logic, run here over a socket path in a temp
-// directory (`pipeNamespace`); on Windows the same code serves \\.\pipe\.
+// The stdio channel (Windows' default), run on every platform.
 
-function pipeHost(mode: string, over: Partial<SidecarHostOptions> = {}) {
-  const ns = fs.mkdtempSync(path.join(os.tmpdir(), 'tkp-'));
-  // On Windows: real \\.\pipe\ names (the default namespace); elsewhere a temp directory.
-  return { ...host(mode, { channel: 'pipe', ...(UNIX ? { pipeNamespace: ns + path.sep } : {}), ...over }), ns };
-}
+const stdioHost = (mode: string, over: Partial<SidecarHostOptions> = {}) => host(mode, { channel: 'stdio', ...over });
+/** Every named pipe on this PC whose name mentions the game (Windows only). */
+const gamePipes = () => (UNIX ? [] : fs.readdirSync('\\\\.\\pipe\\').filter((n) => /turbo-?kart|kart-net/i.test(n)));
 
-test('E7.WINDOWS.1: pipe names are fresh, random and of the one shape the sidecar opens', () => {
-  const a = windowsPipeName();
-  const b = windowsPipeName();
-  assert.match(a, /^\\\\\.\\pipe\\turbo-kart-[0-9a-f]{32}$/);
-  assert.notEqual(a, b);
-});
-
-test('E7.WINDOWS.1: pipe channel serves requests; nothing is created in the runtime dir', async () => {
-  const { h, runtimeDir, logs, ns } = pipeHost('normal');
+test('E7.WINDOWS.1: the stdio channel serves requests and creates no endpoint anyone else could open', async () => {
+  const { h, runtimeDir, logs } = stdioHost('normal');
   await h.start();
   assert.equal(await code(h.request('lobby_get', { lobby_id: 'x' })), 'ok');
-  assert.ok(logs.some((l) => l.includes('ENDPOINT turbo-kart-<id>')), logs.join('\n'));
+  assert.ok(logs.some((l) => l.includes('ENDPOINT stdio')), logs.join('\n'));
   assert.deepEqual(fs.readdirSync(runtimeDir), []);
-  await h.stop();
-  assert.deepEqual(fs.readdirSync(ns), [], 'the listener is closed once the sidecar is connected');
-});
-
-test('E7.WINDOWS.1: connections that do not prove the session key are refused and do not consume the start', async () => {
-  const { h, logs } = pipeHost('squatters');
-  await h.start();
-  assert.equal(h.status, 'ready');
-  assert.equal(await code(h.request('net_init', {})), 'ok');
-  const refused = logs.filter((l) => l.includes('refused a pipe connection'));
-  // wrong key, garbage, oversized length (the silent one is closed when the start completes or times out)
-  assert.ok(refused.some((l) => l.includes('session key not proven')), logs.join('\n'));
-  assert.ok(refused.some((l) => l.includes('malformed hello')), logs.join('\n'));
-  assert.ok(refused.some((l) => l.includes('oversized hello')), logs.join('\n'));
+  assert.deepEqual(gamePipes(), []);
   assert.ok(!logs.join('\n').match(/[0-9a-f]{64}/), 'no session key in the logs');
   await h.stop();
 });
 
-test('E7.WINDOWS.1: pipe startup failures: wrong key, silent sidecar, missing binary; bounded', async () => {
-  const bad = pipeHost('bad-key');
+test('E7.WINDOWS.1: stdio startup failures: wrong key, silent sidecar, missing binary; bounded', async () => {
+  const bad = stdioHost('bad-key');
   assert.equal(await code(bad.h.start()), 'sidecar_unavailable');
-  assert.ok(bad.logs.some((l) => l.includes('session key not proven')), bad.logs.join('\n'));
   await bad.h.stop();
-  const silent = pipeHost('silent', { startupTimeoutMs: 800 });
+  const silent = stdioHost('silent', { startupTimeoutMs: 800 });
   const t0 = Date.now();
   assert.equal(await code(silent.h.start()), 'sidecar_unavailable');
   assert.ok(Date.now() - t0 < 3000);
   await silent.h.stop();
-  const missing = pipeHost('normal', { binary: '/nonexistent/kart-net-sidecar.exe', binaryArgs: [] });
+  const missing = stdioHost('normal', { binary: '/nonexistent/kart-net-sidecar.exe', binaryArgs: [] });
   assert.equal(await code(missing.h.start()), 'sidecar_unavailable');
   await missing.h.stop();
-  assert.deepEqual(fs.readdirSync(missing.ns), []);
 });
 
-test('E7.WINDOWS.1: a pipe-channel crash fails pending calls, restarts on a new pipe, and stop leaves no process', async () => {
-  const { h } = pipeHost('normal');
+test('E7.WINDOWS.1: a stdio crash or oversized frame fails pending calls, a new sidecar starts, and stop leaves no process', async () => {
+  const { h } = stdioHost('normal');
   await h.start();
   await h.request('net_init', {});
   const pid = h.pid!;
-  assert.equal(await code(h.request('lobby_get', { lobby_id: 'crash' })), 'sidecar_unavailable');
+  for (const lobby_id of ['crash', 'oversize']) assert.equal(await code(h.request('lobby_get', { lobby_id })), 'sidecar_unavailable', lobby_id);
   const r = (await h.request('lobby_get', { lobby_id: 'x' })) as { pid: number; inits: number };
   assert.notEqual(r.pid, pid);
   assert.equal(r.inits, 1, 'net_init re-run on the new sidecar');

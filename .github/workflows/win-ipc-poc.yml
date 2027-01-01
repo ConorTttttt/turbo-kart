@@ -1,0 +1,69 @@
+# Runs the Windows private-connection proof of concept
+# (apps/turbo-kart-desktop/spikes/win-ipc-poc/README.md, automated checks).
+name: windows connection security
+on:
+  push:
+    branches: [claude/project-thread-jvv6ej]
+    paths: ['.github/workflows/win-ipc-poc.yml', 'apps/turbo-kart-desktop/spikes/win-ipc-poc/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  poc:
+    strategy:
+      fail-fast: false
+      matrix: { os: [windows-2022, windows-2025] }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run: { shell: bash, working-directory: apps/turbo-kart-desktop }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: npx -y yarn@1.22.22 install --frozen-lockfile --ignore-scripts
+      - run: node node_modules/electron/install.js
+      - run: cargo build --release --locked
+        working-directory: apps/turbo-kart-desktop/spikes/win-ipc-poc/poc-child
+      # Started as from Explorer: the shell's own pipes are not inherited (a
+      # child that inspects one of those hangs on the shell's pending read).
+      - name: Automated checks
+        shell: pwsh
+        run: |
+          $env:ELECTRON_RUN_AS_NODE = '1'
+          $p = Start-Process .\node_modules\electron\dist\electron.exe -ArgumentList 'spikes/win-ipc-poc/poc-host.mjs', 'run' -PassThru
+          if (-not $p.WaitForExit(600000)) { Stop-Process $p; throw 'not finished in 10 minutes' }
+          "exit code $($p.ExitCode)"
+          exit $p.ExitCode
+      # README step 5: a second, standard account on the same machine tries to open the channel.
+      - name: Another Windows user tries
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          $pw = ConvertTo-SecureString ([guid]::NewGuid().ToString() + 'aA1!') -AsPlainText -Force
+          New-LocalUser tkprobe -Password $pw | Out-Null
+          Add-LocalGroupMember Users tkprobe -ErrorAction SilentlyContinue
+          Copy-Item spikes\win-ipc-poc\poc-child\target\release\win-ipc-poc.exe C:\Users\Public\
+          $env:ELECTRON_RUN_AS_NODE = '1'
+          $p = Start-Process .\node_modules\electron\dist\electron.exe -ArgumentList 'spikes/win-ipc-poc/poc-host.mjs', 'hold', '--seconds', '30' -PassThru
+          Start-Sleep 5
+          $child = Get-CimInstance Win32_Process -Filter "Name='win-ipc-poc.exe'" | Select-Object -First 1
+          $out = "C:\Users\Public\probe.json"
+          $cred = New-Object pscredential "$env:COMPUTERNAME\tkprobe", $pw
+          Start-Process C:\Users\Public\win-ipc-poc.exe -Credential $cred -WorkingDirectory C:\Users\Public -Wait -ArgumentList 'probe', '--pid', $child.ParentProcessId, '--child-pid', $child.ProcessId, '--out', $out
+          $p.WaitForExit(60000) | Out-Null
+          Remove-LocalUser tkprobe
+          Get-Content $out
+          $r = Get-Content $out -Raw | ConvertFrom-Json
+          $hold = Get-Content (Get-ChildItem test-results\win-ipc-poc -Recurse -Filter HOLD.json).FullName -Raw | ConvertFrom-Json
+          $ok = $r.listed_host_uv_pipes.Count -gt 0 -and -not $r.opened_any -and $r.host_process.dup_handle.granted -eq $false -and $r.child_process.dup_handle.granted -eq $false -and -not ($hold.alive_checks -contains $false)
+          "OTHER USER CHECK: user $($r.user), opened_any $($r.opened_any), channel kept working $(-not ($hold.alive_checks -contains $false)): $(if ($ok) { 'PASS' } else { 'FAIL' })"
+          if (-not $ok) { exit 1 }
+      - name: Summary
+        if: always()
+        run: |
+          cat test-results/win-ipc-poc/*/SUMMARY.md test-results/win-ipc-poc/*/SECRETS-CHECK.json || true
+          cat test-results/win-ipc-poc/*/RESULTS.json | head -c 40000
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'ipc-poc-${{ matrix.os }}', path: apps/turbo-kart-desktop/test-results/ }

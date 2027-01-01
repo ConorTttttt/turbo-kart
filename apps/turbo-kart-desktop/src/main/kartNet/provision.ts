@@ -4,7 +4,7 @@
 //   key, for the eleven lobby, race and result functions kart-net calls;
 // - a separate assigned directory grant for publishing presence, two
 //   read-only endpoint-binding queries, the online count and player names;
-// - when the signed-results app is there, a grant for its two functions;
+// - when the signed-results, ghost laps or player courses app is there, a grant for its functions;
 // - one single-use, 30 s app token per app;
 // - dedicated app interfaces, each bound to one app and allowing only the
 //   sidecar origin (a browser page cannot use them), attached once and reused.
@@ -44,6 +44,18 @@ export const PLATFORM_FUNCTIONS = ['publish_signed_presence', 'get_recent_endpoi
 export const RESULTS_APP_ID = 'turbo_kart_results';
 export const RESULTS_ROLE = 'race_results';
 export const RESULTS_FUNCTIONS = ['sign_race_sheet', 'get_race_signatures'] as const;
+/** Laps to race against: a fourth app, optional too. */
+export const GHOSTS_APP_ID = 'turbo_kart_ghosts';
+export const GHOSTS_FUNCTIONS = ['save_ghost', 'get_ghost_board', 'get_ghost'] as const;
+/** Courses players built: a fourth app, optional too. */
+export const COURSES_APP_ID = 'turbo_kart_courses';
+export const COURSES_FUNCTIONS = ['publish_course', 'unlist_course', 'list_courses', 'get_course', 'set_lobby_course', 'get_lobby_course'] as const;
+/** The apps racing works without; `key` names each in the `provision` message. */
+const EXTRA_APPS = [
+  { key: 'results', appId: RESULTS_APP_ID, role: RESULTS_ROLE, functions: RESULTS_FUNCTIONS },
+  { key: 'ghosts', appId: GHOSTS_APP_ID, role: 'ghost_laps', functions: GHOSTS_FUNCTIONS },
+  { key: 'courses', appId: COURSES_APP_ID, role: 'player_courses', functions: COURSES_FUNCTIONS },
+] as const;
 export const TOKEN_EXPIRY_SECONDS = 30;
 export const CAP_GRANT_TAG = 'turbo-kart-sidecar';
 
@@ -72,11 +84,11 @@ export function checkSameAgent(apps: AppInfo[]): { agent: string; platform: AppI
   return { agent, platform, kart };
 }
 
-/** The signed-results cell, if that app is usable: same agent, enabled. */
-export function signedResultsCell(apps: AppInfo[], agent: string): CellId | undefined {
-  const app = apps.find((a) => a.installed_app_id === RESULTS_APP_ID);
+/** An optional app's cell, if that app is usable: same agent, enabled. Its zome has the role's name. */
+export function extraCell(apps: AppInfo[], agent: string, appId: string, role: string): CellId | undefined {
+  const app = apps.find((a) => a.installed_app_id === appId);
   if (app?.status.type !== 'enabled') return undefined;
-  const cell = app.cell_info[RESULTS_ROLE]?.find((c) => c.type === 'provisioned');
+  const cell = app.cell_info[role]?.find((c) => c.type === 'provisioned');
   if (cell?.type !== 'provisioned' || encodeHashToBase64(cell.value.cell_id[1]) !== agent) return undefined;
   return cell.value.cell_id;
 }
@@ -96,7 +108,6 @@ async function sidecarInterface(admin: AdminWebsocket, appId: string): Promise<n
 export async function provisionSidecar(admin: AdminWebsocket, signingKey: string, endpointKeyPath?: string): Promise<Provisioned> {
   const apps = await admin.listApps({});
   const { agent, kart, platform } = checkSameAgent(apps);
-  const resultsCell = signedResultsCell(apps, agent);
   const kartCell = provisionedCell(kart, KART_ROLE);
   const platformCell = provisionedCell(platform, 'gaming_directory');
 
@@ -105,50 +116,44 @@ export async function provisionSidecar(admin: AdminWebsocket, signingKey: string
     await sidecarInterface(admin, KART_APP_ID),
   ];
 
-  const secret = new Uint8Array(crypto.randomBytes(64));
-  const grant = await admin.grantZomeCallCapability({
-    cell_id: kartCell,
-    cap_grant: {
+  // In parallel: the first grant in a new cell also runs its zomes' init, which can wait up to a
+  // minute per cell for peers that have just gone offline (135 s for all three, one by one, on Windows).
+  const grantTo = async (cell_id: CellId, zome: string, functions: readonly string[]) => {
+    const secret = new Uint8Array(crypto.randomBytes(64));
+    const action_hash = await admin.grantZomeCallCapability({ cell_id, cap_grant: {
       tag: CAP_GRANT_TAG,
-      functions: { type: 'listed', value: KART_LOBBY_FUNCTIONS.map((f) => [KART_ZOME, f]) },
+      functions: { type: 'listed', value: functions.map((f) => [zome, f]) },
       access: { type: 'assigned', value: { secret, assignees: [decodeHashFromBase64(signingKey)] } },
-    },
-  });
-  const platformSecret = new Uint8Array(crypto.randomBytes(64));
-  let platformGrant: Uint8Array;
-  try {
-    platformGrant = await admin.grantZomeCallCapability({ cell_id: platformCell, cap_grant: {
-      tag: CAP_GRANT_TAG,
-      functions: { type: 'listed', value: PLATFORM_FUNCTIONS.map(f => ['moq_directory', f]) },
-      access: { type: 'assigned', value: { secret: platformSecret, assignees: [decodeHashFromBase64(signingKey)] } },
     } });
-  } catch (e) {
-    await admin.revokeZomeCallCapability({ action_hash: grant, cell_id: kartCell });
-    throw e;
-  }
-  let results: { cell: CellId; grant: Uint8Array; secret: Uint8Array; port: number } | undefined;
-  if (resultsCell) {
+    return { cell_id, secret, action_hash };
+  };
+  const core = Promise.allSettled([
+    grantTo(kartCell, KART_ZOME, KART_LOBBY_FUNCTIONS),
+    grantTo(platformCell, 'moq_directory', PLATFORM_FUNCTIONS),
+  ]);
+  const optional = Promise.all(EXTRA_APPS.map(async ({ key, appId, role, functions }) => {
+    const cell = extraCell(apps, agent, appId, role);
+    if (!cell) return [];
     try {
-      const port = await sidecarInterface(admin, RESULTS_APP_ID);
-      const resultsSecret = new Uint8Array(crypto.randomBytes(64));
-      const resultsGrant = await admin.grantZomeCallCapability({ cell_id: resultsCell, cap_grant: {
-        tag: CAP_GRANT_TAG,
-        functions: { type: 'listed', value: RESULTS_FUNCTIONS.map((f) => ['race_results', f]) },
-        access: { type: 'assigned', value: { secret: resultsSecret, assignees: [decodeHashFromBase64(signingKey)] } },
-      } });
-      results = { cell: resultsCell, grant: resultsGrant, secret: resultsSecret, port };
+      const port = await sidecarInterface(admin, appId);
+      return [{ key, appId, port, ...(await grantTo(cell, role, functions)) }];
     } catch (e) {
-      console.error(`Signed results are off: ${e instanceof Error ? e.message : e}`);
+      console.error(`${appId} is off: ${e instanceof Error ? e.message : e}`);
+      return [];
     }
-  }
+  }));
+  const [kartGrant, platformGrant] = await core;
+  const extras = (await optional).flat();
   const revoke = async () => {
-    const settled = await Promise.allSettled([
-      admin.revokeZomeCallCapability({ action_hash: grant, cell_id: kartCell }),
-      admin.revokeZomeCallCapability({ action_hash: platformGrant, cell_id: platformCell }),
-      ...(results ? [admin.revokeZomeCallCapability({ action_hash: results.grant, cell_id: results.cell })] : []),
-    ]);
+    const granted = [...[kartGrant, platformGrant].flatMap((g) => (g.status === 'fulfilled' ? [g.value] : [])), ...extras];
+    const settled = await Promise.allSettled(granted.map(({ action_hash, cell_id }) => admin.revokeZomeCallCapability({ action_hash, cell_id })));
     for (const r of settled) if (r.status === 'rejected') throw r.reason;
   };
+  if (kartGrant.status === 'rejected' || platformGrant.status === 'rejected') {
+    await revoke().catch(() => undefined);
+    throw kartGrant.status === 'rejected' ? kartGrant.reason : (platformGrant as PromiseRejectedResult).reason;
+  }
+  const { secret } = kartGrant.value, platformSecret = platformGrant.value.secret;
   try {
     const token = async (installed_app_id: string) =>
       (await admin.issueAppAuthenticationToken({
@@ -168,9 +173,9 @@ export async function provisionSidecar(admin: AdminWebsocket, signingKey: string
           token: Array.from(await token(KART_APP_ID)),
           cap_secret: Array.from(secret),
         },
-        ...(results && {
-          results: { app_port: results.port, token: Array.from(await token(RESULTS_APP_ID)), cap_secret: Array.from(results.secret) },
-        }),
+        ...Object.fromEntries(await Promise.all(extras.map(async (x) => [
+          x.key, { app_port: x.port, token: Array.from(await token(x.appId)), cap_secret: Array.from(x.secret) },
+        ]))),
       },
       revoke,
     };

@@ -1,0 +1,18 @@
+# The ghost laps hApp: only the ghost_laps DNA. A fourth app beside gaming_platform,
+# turbo_kart and race_results, installed under the same agent key.
+---
+manifest_version: "0"
+name: ghost_laps
+description: Turbo Kart Rally laps to race against
+roles:
+  - name: ghost_laps
+    provisioning:
+      strategy: create
+      deferred: false
+    dna:
+      path: ./ghost_laps.dna
+      modifiers:
+        network_seed: ~
+        properties: ~
+      installed_hash: ~
+      clone_limit: 0

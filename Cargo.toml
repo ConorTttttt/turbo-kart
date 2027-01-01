@@ -4,7 +4,7 @@ members = [
     "crates/protocol",
     "crates/platform",
     "crates/turbo-kart",
-    "crates/kart-records", "crates/race-sheet",
+    "crates/kart-records", "crates/race-sheet", "crates/ghost-lap", "crates/player-course",
     "crates/turbo-kart-client",
     "crates/kart-net",
     "crates/kart-wire",

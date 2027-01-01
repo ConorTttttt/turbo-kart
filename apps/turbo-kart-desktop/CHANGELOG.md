@@ -1,5 +1,50 @@
 # Changelog
 
+## 0.5.2 (test version) — 2027-01-01
+
+Everything below in one build. The version stays in 0.5.x, so an installed 0.5.0 or 0.5.1 keeps
+its player key and history.
+
+### Added
+- An online race or cup carries on when the host leaves: another player's game takes over the
+  computer racers, items, laps and the cup, at once if the host quits and after about two
+  seconds if its game or network dies. Everyone needs this version. See the game's
+  `docs/HOST-MIGRATION.md`. Test: `scripts/host-leaves-test.mjs`.
+- Ghost races: when a race ends, the line of the player's fastest lap is saved on Holochain if it
+  beats their earlier one on that course and class. Anyone can race it later from Lap Records,
+  with nobody else online. New calls `ghostSave`, `ghostBoard`, `ghostGet`.
+- Weekly Challenge on the title screen: one course for everyone, worked out from the
+  date, with a board of ghosts for each week.
+- Both use a new Holochain network, `ghost_laps` (its own app, `turbo_kart_ghosts`, under the same
+  player key). Every computer that stores a ghost first checks that a kart could have driven its
+  line in its time. The other networks are unchanged, older players still race with everyone, and
+  the app runs without it. This version founds that network; `expected-ghosts-dna-hash.json` names it.
+- Players' courses: share a course from the Course Builder, browse what others shared, and race any
+  of them online. New calls `coursePublish`, `courseUnlist`, `courseList`, `courseGet`, and
+  `course_id` for `lobbyCreate` and in what is said about a lobby.
+- They live on a new Holochain network, `player_courses` (its own app, `turbo_kart_courses`, under
+  the same player key). The other networks are unchanged and older players still race with everyone
+  on the built-in courses; they do not see lobbies on players' courses and cannot join them. The
+  app runs without it. Its rules check only size and name, so new kinds of ramps or themes need a
+  game update, never a new network. This version founds that network; `expected-courses-dna-hash.json`
+  names it.
+- A race on a player's course is signed by the players like any other, but is not saved as a
+  result: laps there would count for the built-in course that stands in for it.
+- Windows: a test app (unsigned installer, built by the `windows app` workflow) that races
+  Linux players on the same network. Its control channel to the networking helper is the
+  helper's own stdin/stdout, so nothing listens that another program could open.
+
+### Changed
+- The public player directory no longer stores IP addresses: a player's record names only the game
+  relay. Players in the same race still connect directly, so they can still see each other's IP
+  address. No DNA change: older versions race with this one, but keep publishing their own. Records
+  published earlier cannot be removed. Online play now needs the game relay to be reachable.
+  `--lan` has no relay and still publishes addresses.
+
+### Fixed
+- Online play could stay off after a slow first start: the app asks for its Holochain access
+  grants at once, waits longer and tries again.
+
 ## 0.5.1 (test version) — 2027-01-01
 
 The version stays in 0.5.x on purpose: the profile folder is named after it, so an installed

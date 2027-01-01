@@ -3,7 +3,6 @@
 // binary is tested in sidecar/tests and, against a conductor, in the e2e.
 //   node fake-sidecar.mjs <mode> --endpoint <path>     (session key on stdin)
 // modes: normal | bad-key | fatal | fatal-once (fatal on the first run only) | silent
-//        | squatters (pipe channel: first opens connections that never prove the key)
 // lobby_get lobby_id: hang (never answers) | crash (exits 9) | slow (300 ms)
 //                     | oversize (sends an oversized frame) | anything else (echo)
 // any command, lobby_id: depmissing-<n> (Holochain's DepMissingFromDht commit refusal the
@@ -13,18 +12,35 @@
 import fs from 'fs';
 import os from 'os';
 import net from 'net';
+import { Duplex } from 'stream';
 import path from 'path';
 
 const [mode, flag, endpoint] = process.argv.slice(2);
 if (flag !== '--endpoint') process.exit(2);
-const key = fs.readFileSync(0, 'utf-8').trim();
-process.stderr.write(`ENDPOINT ${path.basename(endpoint).replace(/[0-9a-f]{32}$/, '<id>')}\n`);
+const stdio = endpoint === 'stdio';
+// Only the key line: on the stdio channel protocol frames follow on the same pipe.
+const key = (() => {
+  const b = Buffer.alloc(1);
+  let line = '';
+  while (!line.endsWith('\n')) {
+    try {
+      if (fs.readSync(0, b, 0, 1, null) === 0) break;
+    } catch (e) {
+      if (e.code === 'EAGAIN') continue;
+      if (e.code === 'EOF') break;
+      throw e;
+    }
+    line += b.toString('latin1');
+  }
+  return line.trim();
+})();
+process.stderr.write(`ENDPOINT ${path.basename(endpoint)}\n`);
 try {
   const st = fs.statSync(path.dirname(endpoint));
   const sockSt = fs.statSync(endpoint);
   process.stderr.write(`DIRMODE ${(st.mode & 0o777).toString(8)} SOCKMODE ${(sockSt.mode & 0o777).toString(8)}\n`);
 } catch {
-  process.stderr.write('DIRMODE none (named pipe)\n');
+  process.stderr.write('DIRMODE none (stdio)\n');
 }
 let inits = 0;
 const attempts = new Map();
@@ -37,26 +53,17 @@ const frame = (m) => {
   h.writeUInt32BE(b.length);
   return Buffer.concat([h, b]);
 };
-if (mode === 'squatters') {
-  // Unauthorised clients ahead of the real one: silent (like a read-only
-  // open), a wrong key, garbage, an oversized length. None may be chosen.
-  const squat = (bytes) => { const c = net.connect(endpoint); c.on('error', () => undefined); c.on('connect', () => bytes && c.write(bytes)); return c; };
-  squat(null);
-  squat(frame({ type: 'hello', protocol: 1, session_key: 'ab'.repeat(32), signing_key: 'uhCAk' + 'B'.repeat(48) }));
-  squat(Buffer.from('\x00\x00\x00\x05nope!'));
-  squat(Buffer.from([0x7f, 0xff, 0xff, 0xff]));
-  await new Promise((r) => setTimeout(r, 200));
-}
-const s = net.connect(endpoint);
+const s = stdio ? Duplex.from({ readable: process.stdin, writable: process.stdout }) : net.connect(endpoint);
 s.on('error', () => process.exit(0));
 s.on('close', () => process.exit(0));
-s.on('connect', () => {
+const sayHello = () => {
   s.write(frame({
     type: 'hello', protocol: 1,
     session_key: mode === 'bad-key' ? '00'.repeat(32) : key,
     signing_key: 'uhCAk' + 'A'.repeat(48),
   }));
-});
+};
+if (stdio) sayHello(); else s.on('connect', sayHello);
 let buf = Buffer.alloc(0);
 s.on('data', (d) => {
   buf = Buffer.concat([buf, d]);
@@ -69,8 +76,8 @@ s.on('data', (d) => {
 });
 function handle(m) {
   if (m.type === 'provision') {
-    // Next to the socket's private dir; for a Windows pipe, per test run in the temp dir.
-    const once = endpoint.startsWith('\\\\.\\pipe\\') ? path.join(os.tmpdir(), `tk-fatal-once-${process.ppid}`) : path.join(path.dirname(path.dirname(endpoint)), 'fatal-once');
+    // Next to the socket's private dir; on stdio, per test run in the temp dir.
+    const once = stdio ? path.join(os.tmpdir(), `tk-fatal-once-${process.ppid}`) : path.join(path.dirname(path.dirname(endpoint)), 'fatal-once');
     if (mode === 'fatal-once' && !fs.existsSync(once)) {
       fs.writeFileSync(once, '');
       s.write(frame({ type: 'fatal', error: { code: 'control_plane', message: 'not yet' } }));

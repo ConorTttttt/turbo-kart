@@ -379,8 +379,7 @@ try {
     await quitRace(alice); await quitRace(bob);
   }
   if (CRASH.includes('host')) {
-    // ===== race 3: the host's sidecar dies mid-race. Bob's standings freeze: no
-    // results, no authority of its own, nothing accepted afterwards.
+    // ===== race 3: the host's sidecar dies mid-race. Bob takes the race over and finishes it.
     await newRace(alice, bob, 3, 1);
     await until('race 3 GO', async () => Promise.all([net(alice), net(bob)]), (v) => v.every((x) => x.goWallMs), 120_000);
     await setAutopilot(alice, true); await setAutopilot(bob, true);
@@ -388,12 +387,10 @@ try {
     const before3 = await prog(bob);
     const aliceSidecar = alice.children().sidecars[0].pid;
     process.kill(aliceSidecar, 'SIGKILL');
-    await until('Bob sees the host lost', () => session(bob), (s) => s.race && (s.race.host_lost || s.race.phase === 'degraded' || s.race.phase === 'failed'), 60_000);
-    await sleep(4000);
-    const [b3, s3] = await Promise.all([prog(bob), session(bob)]);
-    await screenshot(bob, 'race3-bob-host-lost-frozen');
-    check('race3-host-crash-freezes-standings', !b3.ended && b3.seq <= before3.seq + 40 && /FROZEN|STALE|INTERRUPTED/.test(b3.statusLine || '') && s3.race.counters.progress.published === 0,
-      `Bob froze at seq ${b3.seq} (${b3.status}); status line "${(b3.statusLine || '').slice(0, 120)}"; Bob published ${s3.race.counters.progress.published}`);
+    await until('Bob is the host', () => net(bob), (x) => x.isHost && x.aiDrivers === 6, 60_000);
+    await screenshot(bob, 'race3-bob-is-the-host');
+    const b3 = await until('race 3 completes under Bob', () => prog(bob), (x) => x.ended, 240_000);
+    check('race3-host-crash-bob-takes-over', b3.status === 'completed' && b3.seq > before3.seq && b3.states[aliceIdx] !== '1', `Bob finished the race as its host: states ${b3.states}, laps ${b3.laps}`);
     await alice.sidecarRecovered(aliceSidecar);
     await quitRace(alice); await quitRace(bob);
   }

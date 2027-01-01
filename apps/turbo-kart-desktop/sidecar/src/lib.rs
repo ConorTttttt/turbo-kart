@@ -5,6 +5,7 @@
 //! control plane only: no admin access or MoQ sessions. E6.1 binds a readiness endpoint. See `README.md`.
 
 pub mod conductor;
+pub mod courses;
 pub mod protocol;
 pub mod server;
 pub mod result;

@@ -5,7 +5,7 @@
 import fs from 'fs';
 import path from 'path';
 import { FuseV1Options, getCurrentFuseWire } from '@electron/fuses';
-import { PINS, requireResults, requireDnaHashes, requireFile, requireUi, sha256File } from './windows-common.mjs';
+import { LICENCE_INPUTS, RELEASE, inputs, requireDnaHashes, requireFile, requireUi, sha256File } from './windows-common.mjs';
 
 const APP_ID = 'dev.holochain-moq.turbo-kart';
 const SHORT = APP_ID.slice(0, 10).replace(' ', '-'); // const.ts binariesAppendix
@@ -25,6 +25,7 @@ const FUSES = {
 };
 
 export async function verifyAppDir(root, { sidecarSha256 } = {}) {
+  const PINS = inputs();
   const res = path.join(root, 'resources', 'app.asar.unpacked', 'resources');
   const exe = path.join(root, EXECUTABLE);
   if (!fs.existsSync(exe)) throw new Error(`${exe} is missing`);
@@ -40,17 +41,15 @@ export async function verifyAppDir(root, { sidecarSha256 } = {}) {
   const present = fs.readdirSync(bins).sort();
   const expected = Object.values(BINARIES).sort();
   if (JSON.stringify(present) !== JSON.stringify(expected)) throw new Error(`resources/bins holds ${present.join(', ')}; expected exactly ${expected.join(', ')}`);
-  const nb = PINS.native_binaries;
+  const nb = RELEASE.native_binaries;
   const holochain = requireFile(path.join(bins, BINARIES.holochain), nb['holochain-x86_64-pc-windows-msvc.exe'].sha256, nb['holochain-x86_64-pc-windows-msvc.exe'].size, 'holochain');
   const lair = requireFile(path.join(bins, BINARIES.lair), nb['lair-keystore-x86_64-pc-windows-msvc.exe'].sha256, nb['lair-keystore-x86_64-pc-windows-msvc.exe'].size, 'lair-keystore');
   const sidecar = sha256File(path.join(bins, BINARIES.sidecar));
   if (sidecarSha256 && sidecar !== sidecarSha256) throw new Error(`kart-net-sidecar.exe is ${sidecar}, the build produced ${sidecarSha256}`);
   if (fs.readFileSync(path.join(bins, BINARIES.sidecar)).includes(Buffer.from('VCRUNTIME140.dll', 'latin1'))) throw new Error('kart-net-sidecar.exe imports VCRUNTIME140.dll');
 
-  requireFile(path.join(res, 'gaming_platform.happ'), PINS.files['gaming_platform.happ'].sha256, PINS.files['gaming_platform.happ'].size);
-  requireFile(path.join(res, 'kangaroo.happ'), PINS.files['kangaroo.happ'].sha256, PINS.files['kangaroo.happ'].size);
+  for (const [f, { sha256, size }] of Object.entries(PINS.files)) requireFile(path.join(res, f), sha256, size);
   requireDnaHashes(path.join(res, 'expected-dna-hashes.json'));
-  requireResults(res);
   const ui = requireUi(path.join(res, 'ui'));
 
   // Licences: the in-package set (About screen on Windows) and the installed copy are identical,
@@ -66,7 +65,7 @@ export async function verifyAppDir(root, { sidecarSha256 } = {}) {
   for (const d of manifest.documents) requireFile(path.join(lic, path.basename(d.path)), d.sha256, undefined, d.path);
   requireFile(path.join(lic, 'LICENSE'), PINS.ui.LICENSE, undefined, 'original Turbo Kart Rally LICENSE');
   requireFile(path.join(lic, 'NOTICE'), PINS.ui.NOTICE, undefined, 'NOTICE');
-  for (const f of ['three.js-LICENSE.txt', 'CAL-1.0.txt', 'RUST-CRATES.txt']) requireFile(path.join(lic, f), PINS.licences[f]);
+  for (const f of LICENCE_INPUTS) requireFile(path.join(lic, f), PINS.licences[f]);
   for (const f of ['LICENSES.chromium.html', 'LICENSE.electron.txt']) {
     if (!fs.existsSync(path.join(root, f))) throw new Error(`${f} is missing from ${root}`);
   }
@@ -75,7 +74,7 @@ export async function verifyAppDir(root, { sidecarSha256 } = {}) {
     executable: { file: EXECUTABLE, sha256: sha256File(exe) },
     fuses: Object.fromEntries(Object.entries(FUSES).map(([k, v]) => [FuseV1Options[k], v ? 'enabled' : 'disabled'])),
     binaries: { [BINARIES.holochain]: holochain, [BINARIES.lair]: lair, [BINARIES.sidecar]: sidecar },
-    happs: { 'gaming_platform.happ': PINS.files['gaming_platform.happ'].sha256, 'kangaroo.happ': PINS.files['kangaroo.happ'].sha256 },
+    release_files: PINS.files,
     dna_hashes: PINS.dna_hashes,
     ui_digest_bytewise: ui,
     licences: Object.fromEntries(manifest.documents.map((d) => [d.path, d.sha256])),

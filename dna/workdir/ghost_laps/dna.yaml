@@ -1,0 +1,17 @@
+# Laps with the line they were driven on, to race against. Its own network beside
+# turbo_kart: a player without it still races, but sees and saves no ghosts.
+---
+manifest_version: "0"
+name: ghost_laps
+integrity:
+  network_seed: ~
+  properties: ~
+  zomes:
+    - name: ghost_laps_integrity
+      path: ../../target/wasm32-unknown-unknown/release/ghost_laps_integrity.wasm
+coordinator:
+  zomes:
+    - name: ghost_laps
+      path: ../../target/wasm32-unknown-unknown/release/ghost_laps.wasm
+      dependencies:
+        - name: ghost_laps_integrity

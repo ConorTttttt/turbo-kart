@@ -1,7 +1,7 @@
 //! The real `kart-net-sidecar` binary against a stand-in for Electron main
 //! listening on a Unix socket in a private directory. No conductor here: the
 //! provisioned connection is refused, which is the startup-failure path; the
-//! conductor-backed path is the Electron e2e. Windows: tests/pipe.rs.
+//! conductor-backed path is the Electron e2e. The stdio channel: tests/stdio.rs.
 #![cfg(unix)]
 
 use serde_json::{json, Value};
