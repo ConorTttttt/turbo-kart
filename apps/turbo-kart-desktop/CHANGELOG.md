@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- Players' courses: share a course from the Course Builder, browse what others shared, and race any
+  of them online. New calls `coursePublish`, `courseUnlist`, `courseList`, `courseGet`, and
+  `course_id` for `lobbyCreate` and in what is said about a lobby.
+- They live on a new Holochain network, `player_courses` (its own app, `turbo_kart_courses`, under
+  the same player key). The other networks are unchanged and older players still race with everyone
+  on the built-in courses; they do not see lobbies on players' courses and cannot join them. The
+  app runs without it. Its rules check only size and name, so new kinds of ramps or themes need a
+  game update, never a new network. The first release build founds the network: commit the
+  `expected-courses-dna-hash.json` it writes.
+- A race on a player's course is signed by the players like any other, but is not saved as a
+  result: laps there would count for the built-in course that stands in for it.
+
 ## 0.5.1 (test version) — 2027-01-01
 
 The version stays in 0.5.x on purpose: the profile folder is named after it, so an installed

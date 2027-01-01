@@ -9,12 +9,15 @@
 
 use async_trait::async_trait;
 use holochain_moq_hdk_bridge::{call_zome, HolochainPeerDirectory, ZomeCaller};
-use holochain_moq_kart_net::{KartNet, LobbyEvent, NetStatus};
+use holochain_moq_kart_net::{CreateLobbyRequest, JoinLobbyRequest, KartNet, LobbyEvent, NetStatus};
+use holochain_moq_kart_records::{CourseRow, LobbyCourse};
+use holochain_moq_player_course::Course;
 use serde_json::Value;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tokio::sync::{broadcast, OnceCell};
 
+use crate::courses::{failed, lobby_code, LobbyCourses, CARRIER};
 use crate::protocol::{Command, IpcError, IpcErrorCode};
 
 /// What the request loop dispatches to. The production implementation is
@@ -39,6 +42,8 @@ pub struct Parts {
     pub kart: Arc<dyn ZomeCaller>,
     /// The signed-results network, when its app is installed.
     pub results: Option<Arc<dyn ZomeCaller>>,
+    /// The player courses network, when its app is installed.
+    pub courses: Option<Arc<dyn ZomeCaller>>,
     pub zome_calls: Arc<std::sync::atomic::AtomicU64>,
     /// E6.INTERNET network mode (relay + timing tier); `Lan` unless opted in.
     pub mode: crate::netmode::NetMode,
@@ -56,6 +61,7 @@ pub struct NetSlot {
     /// The last saved result: (race id, the whole answer). Held across the write, so
     /// two requests for one race cannot both write it.
     saved: tokio::sync::Mutex<Option<(String, Value)>>,
+    courses: LobbyCourses,
 }
 
 impl NetSlot {
@@ -69,6 +75,7 @@ impl NetSlot {
             generation: std::sync::atomic::AtomicU32::new(0),
             ended: tokio::sync::Mutex::new(None),
             saved: tokio::sync::Mutex::new(None),
+            courses: LobbyCourses::default(),
         }
     }
 
@@ -87,8 +94,10 @@ impl NetSlot {
     /// Save this player's result of the race that just ended: the live session's
     /// once the host completed it (nothing is being raced any more), or the one
     /// kept when the session stopped. Only the best lap comes from the renderer.
+    /// On a player's course only the signed finishing order is kept: a saved
+    /// result would count as a lap of the built-in course that stands in for it.
     async fn save_result(&self, best_lap_ms: Option<u32>) -> Result<Value, IpcError> {
-        let ended = {
+        let mut ended = {
             let slot = self.session.lock().await;
             match slot.as_ref() {
                 Some(s) => {
@@ -105,7 +114,13 @@ impl NetSlot {
             if *race == result.race_id { return Ok(answer.clone()); }
         }
         let race = result.race_id.clone();
-        let id = self.net()?.result_save(result).await?;
+        let id = match self.courses.known(&ended.lobby) {
+            Some(c) => {
+                if let Some(sheet) = &mut ended.sheet { sheet.track_id = c.course; }
+                None
+            }
+            None => Some(self.net()?.result_save(result).await?),
+        };
         // The signature is extra: without it the result is still saved, and asking again tries again.
         let signed = match (&self.parts.results, &ended.sheet) {
             (Some(results), Some(sheet)) => match call_zome::<_, holo_hash::EntryHash>(results.as_ref(), "sign_race_sheet", sheet).await {
@@ -124,6 +139,48 @@ impl NetSlot {
             Some(s) if !crate::result::Ended::of(s).is_ok_and(|e| e.completed) => Err(IpcError::new(IpcErrorCode::Busy, "the race is still running")),
             _ => Ok(()),
         }
+    }
+    /// The player courses zome, outside a race.
+    async fn course_zome(&self) -> Result<&dyn ZomeCaller, IpcError> {
+        self.nothing_raced().await?;
+        self.parts.courses.as_deref().ok_or_else(|| IpcError::new(IpcErrorCode::NotFound, "player courses are not available on this computer"))
+    }
+    async fn course(&self, zome: &dyn ZomeCaller, id: &str) -> Result<Course, IpcError> {
+        call_zome::<_, Option<Course>>(zome, "get_course", &id).await.map_err(failed)?
+            .ok_or_else(|| IpcError::new(IpcErrorCode::NotFound, "nobody online has this course right now"))
+    }
+    /// A lobby on a player's course: see `courses.rs`.
+    async fn create_on_course(&self, mut r: CreateLobbyRequest, course: String) -> Result<Value, IpcError> {
+        let zome = self.course_zome().await?;
+        self.course(zome, &course).await?;
+        let open = r.invite_code.is_none();
+        r.invite_code = Some(lobby_code(&course, r.invite_code.as_deref().unwrap_or_default()));
+        r.track_id = CARRIER.into();
+        let state = self.net()?.lobby_create(r).await?;
+        if let Err(e) = self.courses.set(zome, &state.lobby_id, LobbyCourse { course, open }).await {
+            // Nobody could join it, or see what it races.
+            let _ = self.net()?.lobby_leave(&state.lobby_id).await;
+            return Err(e);
+        }
+        Ok(self.described(json(state)?).await)
+    }
+    async fn join(&self, mut r: JoinLobbyRequest) -> Result<Value, IpcError> {
+        let net = self.net()?;
+        let s = net.lobby_get(&r.lobby_id).await?;
+        if let Some(c) = self.courses.of(self.parts.courses.as_deref(), &s.lobby_id, &s.host, &s.track_id, s.invite_only).await? {
+            r.invite_code = Some(lobby_code(&c.course, r.invite_code.as_deref().unwrap_or_default()));
+        }
+        Ok(self.described(json(net.lobby_join(r).await?)?).await)
+    }
+    async fn described(&self, mut lobby: Value) -> Value {
+        self.courses.describe(self.parts.courses.as_deref(), &mut lobby).await;
+        lobby
+    }
+    /// The session's status, with the player's course it races (`course_id`), if it does.
+    fn status(&self, s: &crate::realtime::Session) -> Value {
+        let mut status = s.status(self.parts.zome_calls.load(Ordering::Relaxed));
+        if let Some(c) = self.courses.known(&s.admission.lobby) { status["course_id"] = c.course.into(); }
+        status
     }
     fn disconnected(&self) -> Value { serde_json::json!({"state":"disconnected","realtime_active":false,"zome_calls":self.parts.zome_calls.load(Ordering::Relaxed)}) }
     fn net(&self) -> Result<&KartNet, IpcError> {
@@ -159,7 +216,7 @@ impl Backend for NetSlot {
                 let slot=self.session.lock().await;
                 let s=slot.as_ref().ok_or_else(|| IpcError::new(IpcErrorCode::NotInitialised,"no realtime session"))?;
                 if let Some(r)=&s.race { r.renderer_ready(); }
-                return Ok((s.status(self.parts.zome_calls.load(Ordering::Relaxed)),None));
+                return Ok((self.status(s),None));
             },
             Command::ResultSave { best_lap_ms } => return Ok((self.save_result(*best_lap_ms).await?, None)),
             Command::RaceSignatures { lobbies } => {
@@ -170,6 +227,19 @@ impl Backend for NetSlot {
                 };
                 return Ok((serde_json::json!({ "races": races }), None));
             },
+            Command::CoursePublish(course) => {
+                let id: String = call_zome(self.course_zome().await?, "publish_course", course).await.map_err(failed)?;
+                return Ok((serde_json::json!({ "course_id": id }), None));
+            },
+            Command::CourseUnlist { course_id } => {
+                call_zome::<_, ()>(self.course_zome().await?, "unlist_course", course_id).await.map_err(failed)?;
+                return Ok((serde_json::json!({}), None));
+            },
+            Command::CourseList(input) => {
+                let courses: Vec<CourseRow> = call_zome(self.course_zome().await?, "list_courses", input).await.map_err(failed)?;
+                return Ok((serde_json::json!({ "courses": courses }), None));
+            },
+            Command::CourseGet { course_id } => return Ok((json(self.course(self.course_zome().await?, course_id).await?)?, None)),
             Command::ResultChecks { result_id } => {
                 self.nothing_raced().await?;
                 return Ok((json(self.net()?.result_checks(result_id).await?)?, None));
@@ -178,24 +248,27 @@ impl Backend for NetSlot {
                 let slot=self.session.lock().await;
                 let s=slot.as_ref().ok_or_else(|| IpcError::new(IpcErrorCode::NotInitialised,"no realtime session"))?;
                 s.race.as_ref().ok_or_else(|| "race control unavailable".to_string()).and_then(|r| r.start_now()).map_err(|e| IpcError::new(IpcErrorCode::NotHost,e))?;
-                return Ok((s.status(self.parts.zome_calls.load(Ordering::Relaxed)),None));
+                return Ok((self.status(s),None));
             },
             Command::SessionStatus => {
                 let slot=self.session.lock().await;
-                return Ok((slot.as_ref().map(|s| s.status(self.parts.zome_calls.load(Ordering::Relaxed))).unwrap_or_else(|| self.disconnected()),None));
+                return Ok((match slot.as_ref() { Some(s) => self.status(s), None => self.disconnected() },None));
             },
             Command::SessionStart { lobby_id } => {
                 let mut slot=self.session.lock().await;
                 if let Some(s)=slot.as_ref() {
                     if s.admission.lobby != *lobby_id { return Err(IpcError::new(IpcErrorCode::Busy,"stop the current race session first")); }
-                    return Ok((s.status(self.parts.zome_calls.load(Ordering::Relaxed)),None));
+                    return Ok((self.status(s),None));
                 }
                 let tx=self.binary_tx.lock().await.clone().ok_or_else(|| IpcError::new(IpcErrorCode::NotInitialised,"binary channel unavailable"))?;
                 let endpoint=self.parts.endpoint.as_ref().ok_or_else(|| IpcError::new(IpcErrorCode::NotInitialised,"endpoint unavailable"))?;
                 let admission=self.net()?.session_admission(lobby_id).await?;
                 let generation=self.generation.fetch_add(1,Ordering::Relaxed).checked_add(1).ok_or_else(|| IpcError::new(IpcErrorCode::Internal,"IPC generation exhausted"))?;
+                // Before racing it is certain which course this is, also after a restart.
+                let c=&admission.config;
+                self.courses.of(self.parts.courses.as_deref(),lobby_id,&admission.host,&c.track_id,c.access!=holochain_moq_turbo_kart::LobbyAccess::Public).await?;
                 let s=crate::realtime::Session::start_with(endpoint,admission,generation,tx,&self.parts.mode)?;
-                let status=s.status(self.parts.zome_calls.load(Ordering::Relaxed)); *slot=Some(s);
+                let status=self.status(&s); *slot=Some(s);
                 return Ok((status,None));
             }, _=>{}
         }
@@ -238,13 +311,20 @@ impl Backend for NetSlot {
                 let events = fresh.load(Ordering::SeqCst).then(|| net.lobby_events());
                 return Ok((json(status)?, events));
             }
-            Command::SessionStart { .. } | Command::SessionStatus | Command::SessionStop | Command::SessionReady | Command::SessionStartNow | Command::ResultSave { .. } | Command::ResultChecks { .. } | Command::RaceSignatures { .. } => unreachable!(),
+            Command::SessionStart { .. } | Command::SessionStatus | Command::SessionStop | Command::SessionReady | Command::SessionStartNow | Command::ResultSave { .. } | Command::ResultChecks { .. } | Command::RaceSignatures { .. } | Command::CoursePublish(_) | Command::CourseUnlist { .. } | Command::CourseList(_) | Command::CourseGet { .. } => unreachable!(),
             Command::RaceStart { lobby_id } => json(self.net()?.race_start(&lobby_id).await?)?,
             Command::RaceGet { lobby_id } => json(self.net()?.race_get(&lobby_id).await?)?,
-            Command::LobbyCreate(r) => json(self.net()?.lobby_create(r).await?)?,
-            Command::LobbyList { limit } => json(self.net()?.lobby_list(limit).await?)?,
-            Command::LobbyGet { lobby_id } => json(self.net()?.lobby_get(&lobby_id).await?)?,
-            Command::LobbyJoin(r) => json(self.net()?.lobby_join(r).await?)?,
+            Command::LobbyCreate { request, course_id: None } => json(self.net()?.lobby_create(request).await?)?,
+            Command::LobbyCreate { request, course_id: Some(c) } => { drop(guard); self.create_on_course(request, c).await? },
+            Command::LobbyList { limit } => {
+                let mut listings = json(self.net()?.lobby_list(limit).await?)?;
+                for l in listings.as_array_mut().into_iter().flatten() {
+                    self.courses.describe(self.parts.courses.as_deref(), l).await;
+                }
+                listings
+            }
+            Command::LobbyGet { lobby_id } => self.described(json(self.net()?.lobby_get(&lobby_id).await?)?).await,
+            Command::LobbyJoin(r) => self.join(r).await?,
             Command::LobbyLeave { lobby_id } => json(self.net()?.lobby_leave(&lobby_id).await?)?,
             Command::OnlineMark => { self.parts.directory.mark_online().await.map_err(control_plane)?; json(serde_json::json!({}))? },
             Command::OnlineCount => json(serde_json::json!({"online": self.parts.directory.count_online().await.map_err(control_plane)?}))?,

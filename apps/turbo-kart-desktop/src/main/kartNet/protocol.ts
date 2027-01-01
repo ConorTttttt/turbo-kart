@@ -31,6 +31,10 @@ export const COMMANDS = [
   'lap_board',
   'driver_results',
   'race_signatures',
+  'course_publish',
+  'course_unlist',
+  'course_list',
+  'course_get',
 ] as const;
 export type CommandName = (typeof COMMANDS)[number];
 

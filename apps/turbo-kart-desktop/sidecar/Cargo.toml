@@ -39,6 +39,8 @@ holochain-moq-turbo-kart-client = { path = "../../../crates/turbo-kart-client" }
 holochain-moq-turbo-kart = { path = "../../../crates/turbo-kart" }
 holochain-moq-kart-records = { path = "../../../crates/kart-records" }
 holochain-moq-race-sheet = { path = "../../../crates/race-sheet" }
+holochain-moq-player-course = { path = "../../../crates/player-course" }
+base64 = "0.22"
 bytes = { workspace = true }
 sha2 = { workspace = true }
 anyhow = { workspace = true }

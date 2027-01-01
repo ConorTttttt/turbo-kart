@@ -236,9 +236,9 @@ export class Desktop {
   }
 
   async identity(expected) {
-    // The signed-results app is a third one, on a network of its own.
-    expected = { ...expected, ...JSON.parse(fs.readFileSync('resources/expected-results-dna-hash.json', 'utf8')) };
-    const apps = await until(`${this.name} hApps`, () => this.admin.listApps({}), (a) => a.length === 3 && a.every((x) => x.status.type === 'enabled'), 30_000);
+    // Signed results and player courses are two more apps, each on a network of its own.
+    for (const f of ['results', 'courses']) expected = { ...expected, ...JSON.parse(fs.readFileSync(`resources/expected-${f}-dna-hash.json`, 'utf8')) };
+    const apps = await until(`${this.name} hApps`, () => this.admin.listApps({}), (a) => a.length === 4 && a.every((x) => x.status.type === 'enabled'), 30_000);
     const init = await this.value('netInit');
     if (!init.control_plane_ready || init.realtime_active || init.game_id !== 'turbo-kart') {
       throw new Error(`${this.name}: unexpected netInit state`);
@@ -256,7 +256,7 @@ export class Desktop {
         return [role, expected[role]];
       }));
     }
-    if (!summary.gaming_platform?.gaming_directory || !summary.turbo_kart?.turbo_kart || !summary.turbo_kart_results?.race_results) {
+    if (!summary.gaming_platform?.gaming_directory || !summary.turbo_kart?.turbo_kart || !summary.turbo_kart_results?.race_results || !summary.turbo_kart_courses?.player_courses) {
       throw new Error(`${this.name}: missing hApp roles`);
     }
     this.agent = init.agent;

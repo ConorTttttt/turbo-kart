@@ -823,6 +823,7 @@ name = "player_courses"
 version = "0.1.0"
 dependencies = [
  "hdk",
+ "holochain-moq-kart-records",
  "holochain-moq-player-course",
  "holochain_serialized_bytes",
  "player_courses_integrity",

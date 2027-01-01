@@ -1,5 +1,5 @@
 // Game window preload (WP10 E3): `window.kartNet`, the game's only door to
-// the network control plane. Twenty-one controls, a fixed binary-channel opener,
+// the network control plane. Twenty-five controls, a fixed binary-channel opener,
 // and one event subscription;
 // no Node, filesystem, shell, generic IPC, Holochain token or zome call.
 // Arguments are checked again in main (src/main/kartNet/validate.ts).
@@ -42,7 +42,7 @@ contextBridge.exposeInMainWorld(
   Object.freeze({
     /** -> { agent, game_id, control_plane_ready, realtime_active } */
     netInit: () => call('kart-net:net-init'),
-    /** { name, capacity, track_id, class, laps, character_id, invite_code?, relay_urls? } -> LobbyState */
+    /** { name, capacity, track_id, class, laps, character_id, invite_code?, relay_urls?, course_id? } -> LobbyState */
     lobbyCreate: (request: unknown) => call('kart-net:lobby-create', request),
     /** limit 1..50 (default 20) -> LobbyListing[] */
     lobbyList: (limit?: number) =>
@@ -73,6 +73,14 @@ contextBridge.exposeInMainWorld(
     driverResults: (request: unknown) => call('kart-net:driver-results', request),
     /** lobby ids (at most 10) -> { races: RaceSignatures[] }: finishing orders and who signed them */
     raceSignatures: (lobbyIds: string[]) => call('kart-net:race-signatures', lobbyIds),
+    /** Share a course: { format, name, data (JSON text) } -> { course_id }. The same course again gives the same id. */
+    coursePublish: (course: unknown) => call('kart-net:course-publish', course),
+    /** Take this player's own course off the list; who has its id can still get it. */
+    courseUnlist: (courseId: string) => call('kart-net:course-unlist', courseId),
+    /** { skip, limit (at most 50) } -> { courses: CourseRow[] }: shared courses, newest first */
+    courseList: (request: unknown) => call('kart-net:course-list', request),
+    /** -> { format, name, data }, always the course the id stands for. The game must still check it. */
+    courseGet: (courseId: string) => call('kart-net:course-get', courseId),
     openTestChannel: () => { ipcRenderer.send('kart-net:binary-open'); },
     raceStart: (lobbyId: string) => call('kart-net:race-start', lobbyId),
     raceGet: (lobbyId: string) => call('kart-net:race-get', lobbyId),

@@ -11,6 +11,8 @@ use holochain_moq_player_course::Course;
 
 /// path(this) -> every published course
 pub const ALL_COURSES: &str = "courses";
+/// Room for a short note on a link, which the coordinator reads.
+const MAX_TAG_BYTES: usize = 64;
 
 #[hdk_entry_helper]
 #[derive(Clone, PartialEq)]
@@ -64,7 +66,7 @@ pub fn validate(op: Op) -> ExternResult<ValidateCallbackResult> {
                 LinkTypes::AllCourses => base == Path::from(ALL_COURSES).path_entry_hash()?.into(),
                 LinkTypes::LobbyToCourse => base.into_action_hash().is_some(),
             };
-            if right_base && action.tag.0.is_empty() {
+            if right_base && action.tag.0.len() <= MAX_TAG_BYTES {
                 Ok(ValidateCallbackResult::Valid)
             } else {
                 invalid("a course is linked from the course list or from a lobby")

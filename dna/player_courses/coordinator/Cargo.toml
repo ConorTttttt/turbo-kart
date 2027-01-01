@@ -14,3 +14,4 @@ serde = { workspace = true }
 holochain_serialized_bytes = "0.0.57"
 holochain-moq-player-course = { workspace = true }
 player_courses_integrity = { path = "../integrity" }
+holochain-moq-kart-records = { workspace = true }

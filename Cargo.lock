@@ -6222,6 +6222,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "async-trait",
+ "base64 0.22.1",
  "bytes",
  "ed25519-dalek 2.2.0",
  "holo_hash",
@@ -6234,6 +6235,7 @@ dependencies = [
  "holochain-moq-mesh",
  "holochain-moq-mesh-iroh",
  "holochain-moq-node",
+ "holochain-moq-player-course",
  "holochain-moq-protocol",
  "holochain-moq-race-sheet",
  "holochain-moq-turbo-kart",

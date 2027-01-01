@@ -5,6 +5,8 @@
 use holochain_moq_kart_net::{
     CreateLobbyRequest, JoinLobbyRequest, LobbyEvent, NetError, NetErrorCode,
 };
+use holochain_moq_kart_records::{CourseListInput, MAX_COURSES_LISTED};
+use holochain_moq_player_course::Course;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::time::Duration;
@@ -145,6 +147,9 @@ pub struct Provision {
     /// The signed-results app; absent when it is not installed.
     #[serde(default)]
     pub results: Option<AppAccess>,
+    /// The player courses app; absent when it is not installed.
+    #[serde(default)]
+    pub courses: Option<AppAccess>,
     #[serde(default)]
     pub endpoint_key_path: Option<String>,
     #[serde(default)]
@@ -225,6 +230,27 @@ pub struct RaceSignaturesArgs {
     pub lobbies: Vec<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CoursePublishArgs {
+    pub format: u16,
+    pub name: String,
+    pub data: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CourseListArgs {
+    pub skip: u32,
+    pub limit: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CourseIdArgs {
+    pub course_id: String,
+}
+
 /// Most agents one `player_names` may ask about (the DNA's own limit).
 pub const MAX_PLAYER_NAMES: usize = 64;
 
@@ -248,6 +274,9 @@ pub struct CreateArgs {
     pub invite_code: Option<String>,
     #[serde(default)]
     pub relay_urls: Vec<String>,
+    /// Race this player-built course; `track_id` is then not used.
+    #[serde(default)]
+    pub course_id: Option<String>,
 }
 
 /// `JoinLobbyRequest` with unknown fields refused.
@@ -264,7 +293,7 @@ pub struct JoinArgs {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     NetInit,
-    LobbyCreate(CreateLobbyRequest),
+    LobbyCreate { request: CreateLobbyRequest, course_id: Option<String> },
     LobbyList { limit: u32 },
     LobbyGet { lobby_id: String },
     LobbyJoin(JoinLobbyRequest),
@@ -296,9 +325,17 @@ pub enum Command {
     DriverResults { player: String, limit: u32 },
     /// Who signed the finishing order of these races (lobby ids).
     RaceSignatures { lobbies: Vec<String> },
+    /// Share a course this player built.
+    CoursePublish(Course),
+    /// Take this player's own course off the list.
+    CourseUnlist { course_id: String },
+    /// Shared courses, newest first.
+    CourseList(CourseListInput),
+    /// One shared course.
+    CourseGet { course_id: String },
 }
 
-pub const COMMANDS: [&str; 22] = [
+pub const COMMANDS: [&str; 26] = [
     "net_init",
     "lobby_create",
     "lobby_list",
@@ -321,6 +358,10 @@ pub const COMMANDS: [&str; 22] = [
     "lap_board",
     "driver_results",
     "race_signatures",
+    "course_publish",
+    "course_unlist",
+    "course_list",
+    "course_get",
 ];
 
 impl Command {
@@ -342,16 +383,19 @@ impl Command {
             }
             "lobby_create" => {
                 let a: CreateArgs = typed(command, args)?;
-                Self::LobbyCreate(CreateLobbyRequest {
-                    name: a.name,
-                    capacity: a.capacity,
-                    track_id: a.track_id,
-                    class: a.class,
-                    laps: a.laps,
-                    character_id: a.character_id,
-                    invite_code: a.invite_code,
-                    relay_urls: a.relay_urls,
-                })
+                Self::LobbyCreate {
+                    request: CreateLobbyRequest {
+                        name: a.name,
+                        capacity: a.capacity,
+                        track_id: a.track_id,
+                        class: a.class,
+                        laps: a.laps,
+                        character_id: a.character_id,
+                        invite_code: a.invite_code,
+                        relay_urls: a.relay_urls,
+                    },
+                    course_id: a.course_id,
+                }
             }
             "lobby_list" => {
                 let a: ListArgs = typed(command, args)?;
@@ -402,6 +446,18 @@ impl Command {
                 }
                 Self::RaceSignatures { lobbies }
             }
+            "course_publish" => {
+                let a: CoursePublishArgs = typed(command, args)?;
+                let course = Course { format: a.format, name: a.name, data: a.data };
+                course.validate().map_err(|e| IpcError::new(IpcErrorCode::InvalidInput, e))?;
+                Self::CoursePublish(course)
+            }
+            "course_unlist" => Self::CourseUnlist { course_id: typed::<CourseIdArgs>(command, args)?.course_id },
+            "course_list" => {
+                let a: CourseListArgs = typed(command, args)?;
+                Self::CourseList(CourseListInput { skip: a.skip, limit: a.limit.min(MAX_COURSES_LISTED) })
+            }
+            "course_get" => Self::CourseGet { course_id: typed::<CourseIdArgs>(command, args)?.course_id },
             "race_start" => Self::RaceStart { lobby_id: typed::<LobbyIdArgs>(command, args)?.lobby_id },
             "race_get" => Self::RaceGet { lobby_id: typed::<LobbyIdArgs>(command, args)?.lobby_id },
             "lobby_leave" => Self::LobbyLeave {

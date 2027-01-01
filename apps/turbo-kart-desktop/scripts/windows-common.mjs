@@ -60,8 +60,8 @@ export function requireDnaHashes(file) {
   if (Object.keys(got).length !== Object.keys(PINS.dna_hashes).length) throw new Error(`${file}: unexpected roles ${Object.keys(got)}`);
 }
 
-/** The signed-results network's files: shipped only once a release pins them (the app runs without). */
-export const RESULTS_FILES = ['race_results.happ', 'expected-results-dna-hash.json'].filter((f) => PINS.files[f]);
+/** The files of the signed-results and player courses networks: shipped only once a release pins them (the app runs without). */
+export const RESULTS_FILES = ['race_results.happ', 'expected-results-dna-hash.json', 'player_courses.happ', 'expected-courses-dna-hash.json'].filter((f) => PINS.files[f]);
 export const requireResults = (dir) => RESULTS_FILES.forEach((f) => requireFile(path.join(dir, f), PINS.files[f].sha256, PINS.files[f].size));
 
 /** The inputs a Windows build takes from windows-inputs/, verified. */
