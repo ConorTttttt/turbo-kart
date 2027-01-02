@@ -1,0 +1,38 @@
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -305,6 +305,14 @@
+         #[serde(default = "default_relay_keepalive_interval_s")]
+         #[cfg_attr(feature = "schema", schemars(default))]
+         pub relay_keepalive_interval_s: u32,
++
++        /// Send everything through the relay, so that peers never learn
++        /// this node's IP addresses. The relay still sees them.
++        ///
++        /// Default: false.
++        #[serde(default)]
++        #[cfg_attr(feature = "schema", schemars(default))]
++        pub relay_only: bool,
+     }
+ 
+     fn default_relay_keepalive_interval_s() -> u32 {
+@@ -321,6 +329,7 @@
+                 auth_material_relay_base64: None,
+                 relay_keepalive_interval_s: default_relay_keepalive_interval_s(
+                 ),
++                relay_only: false,
+             }
+         }
+     }
+@@ -524,6 +533,12 @@
+             .build();
+         builder = builder.transport_config(transport_config);
+ 
++        // Without IP transports there is no address to tell a peer, and
++        // none that a peer could reach.
++        if config.relay_only {
++            builder = builder.clear_ip_transports();
++        }
++
+         // Set kitsune2 protocol for handling data.
+         builder = builder.alpns(vec![ALPN.to_vec()]);
+ 

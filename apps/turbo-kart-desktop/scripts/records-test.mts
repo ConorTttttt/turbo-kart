@@ -2,11 +2,13 @@
 // three conductors, the app's own sidecar host. Carol has none of those three apps, like a 0.5.0 player.
 // No Electron and no internet: Holochain's bootstrap server runs here too.
 //
-//   BOOTSTRAP_SRV=<kitsune2-bootstrap-srv> HAPPS=<dir> RESULTS_HAPP=<file> GHOSTS_HAPP=<file> COURSES_HAPP=<file> [NEW_HAPPS=<dir>] [SIDECAR=<file>] \
+//   [HOLOCHAIN=<file>] [RELAY_ONLY=1] BOOTSTRAP_SRV=<kitsune2-bootstrap-srv> HAPPS=<dir> RESULTS_HAPP=<file> GHOSTS_HAPP=<file> COURSES_HAPP=<file> [NEW_HAPPS=<dir>] [SIDECAR=<file>] \
 //     node --import tsx scripts/records-test.mts
 //
 // HAPPS holds gaming_platform.happ and kangaroo.happ (the published 0.5.0 package has them).
 // RESULTS_HAPP is race_results.happ, GHOSTS_HAPP ghost_laps.happ, COURSES_HAPP player_courses.happ.
+// RELAY_ONLY=1 sets relayOnly, as the app does, and then fails if any Holochain connection was direct:
+// HOLOCHAIN must then be one built as holochain-relay-only/README.md says.
 // With NEW_HAPPS (gaming_directory.happ, turbo_kart.happ) each player is first upgraded the
 // way the app does it at start, so this also shows an upgraded 0.5.0 player on the old network.
 import { spawn, ChildProcess } from 'node:child_process';
@@ -30,6 +32,7 @@ const { packLine, toBase64, fromBase64, drivable, weekOf } = await import(path.j
 const bins = path.resolve('resources/bins');
 const bin = (prefix: string) => path.join(bins, fs.readdirSync(bins).find((f) => f.startsWith(prefix))!);
 const SIDECAR = path.resolve(process.env.SIDECAR ?? bin('kart-net-sidecar'));
+const RELAY_ONLY = process.env.RELAY_ONLY === '1';
 const TRACK = 'mirror-cove'; // minimum lap 5 s
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rec-'));
 const kids: ChildProcess[] = [], hosts: SidecarHost[] = [];
@@ -67,10 +70,10 @@ async function player(name: string, bootstrap: string) {
     data_root_path: path.join(dir, 'data'), keystore: { type: 'lair_server', connection_url: lair },
     admin_interfaces: [{ driver: { type: 'websocket', port, allowed_origins: 'kangaroo' } }],
     network: { request_timeout_s: 60, bootstrap_url: bootstrap, relay_url: bootstrap, target_arc_factor: 1, report: 'none',
-      advanced: { coreBootstrap: { backoffMaxMs: 2000 }, irohTransport: { relayAllowPlainText: true } } },
+      advanced: { coreBootstrap: { backoffMaxMs: 2000 }, irohTransport: { relayAllowPlainText: true, relayOnly: RELAY_ONLY } } },
     db_sync_level: 'Normal',
   }));
-  await start(bin('holochain'), ['-c', path.join(dir, 'c.yaml'), '-p'], dir, (l) => l.includes('Conductor ready.') ? '' : undefined);
+  await start(process.env.HOLOCHAIN ? path.resolve(process.env.HOLOCHAIN) : bin('holochain'), ['-c', path.join(dir, 'c.yaml'), '-p'], dir, (l) => l.includes('Conductor ready.') ? '' : undefined);
   const admin = await AdminWebsocket.connect({ url: new URL(`ws://127.0.0.1:${port}`), wsClientOptions: { origin: 'kangaroo' } });
   const agent = await admin.generateAgentPubKey();
   const dna: Record<string, string> = {};
@@ -257,6 +260,7 @@ async function connections(players: Player[]) {
   }));
   const direct = all.flat().filter(Boolean).length, relayed = all.flat().length - direct;
   assert.ok(direct + relayed > 0);
+  if (RELAY_ONLY) assert.equal(direct, 0, `${direct} direct Holochain connections`);
   pass('Holochain connections', { direct, relayed });
 }
 /** Laps to race against: driven alone, with no lobby and no session. */

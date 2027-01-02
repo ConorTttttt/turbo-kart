@@ -79,6 +79,7 @@ export class HolochainManager {
     lairUrl: string,
     bootstrapUrl: string,
     relayUrl: string,
+    hideAddress: boolean,
     rustLog?: string,
     wasmLog?: string
   ): Promise<HolochainManager> {
@@ -114,6 +115,10 @@ export class HolochainManager {
     // every launch so existing profiles get it too, other advanced settings kept.
     const advanced = (conductorConfig.network.advanced ??= {});
     advanced.coreBootstrap = { ...(advanced.coreBootstrap ?? {}), backoffMaxMs: BOOTSTRAP_BACKOFF_MAX_MS };
+
+    // Holochain's own connections through the relay only. Needs the changed Holochain described in
+    // holochain-relay-only/; a stock one still connects directly.
+    advanced.irohTransport = { ...(advanced.irohTransport ?? {}), relayOnly: hideAddress };
 
     console.log('Writing conductor-config.yaml...');
 

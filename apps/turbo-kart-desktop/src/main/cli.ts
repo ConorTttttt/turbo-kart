@@ -22,7 +22,7 @@ export interface RunOptions {
   relayUrl: URL | undefined;
   /** The game mesh's https relay (Internet mode, the default); undefined = LAN mode (--lan). */
   gameRelayUrl: string | undefined;
-  /** Races use the relay only, so they show no player this computer's IP address. Holochain's own connections still can. */
+  /** Races and (with the changed binary) Holochain use the relay only, so no player sees this computer's IP address. */
   hideAddress: boolean;
   holochainPath: string | undefined;
   lairPath: string | undefined;

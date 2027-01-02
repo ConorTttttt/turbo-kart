@@ -97,6 +97,7 @@ export async function launch(
     lairUrl,
     runOptions.bootstrapUrl ? runOptions.bootstrapUrl.toString() : KANGAROO_CONFIG.bootstrapUrl,
     runOptions.relayUrl ? runOptions.relayUrl.toString() : KANGAROO_CONFIG.relayUrl,
+    runOptions.hideAddress,
     runOptions.holochainRustLog,
     runOptions.holochainWasmLog
   );
