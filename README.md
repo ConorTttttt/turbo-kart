@@ -28,6 +28,6 @@ DNA hashes. `yarn pack:happs` checks those hashes before packaging.
 
 ## Network mode
 
-Releases default to Internet mode (the game relay is used when two computers cannot
-connect directly); `--lan` is the opt-in for direct-only play. See
+Releases default to Internet mode (races go through the game relay only, which hides
+players' IP addresses from each other; `--direct` allows direct connections); `--lan` is the opt-in for direct-only play. See
 [the desktop app README](apps/turbo-kart-desktop/README.md#network-mode-internet-by-default).

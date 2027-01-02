@@ -12,6 +12,7 @@ export interface CliOpts {
   relayUrl?: string;
   gameRelayUrl?: string;
   lan?: boolean;
+  direct?: boolean;
   printHolochainLogs?: boolean;
 }
 
@@ -21,6 +22,8 @@ export interface RunOptions {
   relayUrl: URL | undefined;
   /** The game mesh's https relay (Internet mode, the default); undefined = LAN mode (--lan). */
   gameRelayUrl: string | undefined;
+  /** Races use the relay only, so they show no player this computer's IP address. Holochain's own connections still can. */
+  hideAddress: boolean;
   holochainPath: string | undefined;
   lairPath: string | undefined;
   holochainRustLog: string | undefined;
@@ -31,7 +34,8 @@ export interface RunOptions {
 
 /**
  * Internet mode is the default (owner decision, 0.5.0): the realtime game mesh may use this
- * relay for NAT traversal and fallback, so racers on different networks can connect.
+ * relay, so racers on different networks can connect. It is the only path, so that no player
+ * can see another's IP address; `--direct` also allows direct connections, which are faster.
  * `--lan` opts out (direct only, the 15 ms LAN clock tier); `--game-relay-url` replaces it.
  */
 export const DEFAULT_GAME_RELAY_URL = 'https://dev-test-bootstrap2.holochain.org/';
@@ -66,9 +70,10 @@ export function validateGameRelayUrl(value: unknown): string {
   return value;
 }
 
-/** Extra sidecar arguments: none in LAN mode (exactly v0.1), else the relay. */
-export function sidecarNetArgs(o: Pick<RunOptions, 'gameRelayUrl'>): string[] | undefined {
-  return o.gameRelayUrl === undefined ? undefined : ['--relay-url', o.gameRelayUrl];
+/** Extra sidecar arguments: none in LAN mode (exactly v0.1), else the relay, used alone unless --direct. */
+export function sidecarNetArgs(o: Pick<RunOptions, 'gameRelayUrl' | 'hideAddress'>): string[] | undefined {
+  if (o.gameRelayUrl === undefined) return undefined;
+  return ['--relay-url', o.gameRelayUrl, ...(o.hideAddress ? [] : ['--allow-direct'])];
 }
 
 export function validateArgs(args: CliOpts): RunOptions {
@@ -87,6 +92,9 @@ export function validateArgs(args: CliOpts): RunOptions {
   }
   if (args.lan && args.gameRelayUrl !== undefined) {
     throw new Error('--lan (direct only) and --game-relay-url (Internet mode) cannot be combined.');
+  }
+  if (args.lan && args.direct) {
+    throw new Error('--lan is always direct: do not add --direct.');
   }
   const gameRelayUrl = args.lan ? undefined : validateGameRelayUrl(args.gameRelayUrl ?? DEFAULT_GAME_RELAY_URL);
   if (args.holochainPath && typeof args.holochainPath !== 'string') {
@@ -115,6 +123,7 @@ export function validateArgs(args: CliOpts): RunOptions {
     bootstrapUrl,
     relayUrl,
     gameRelayUrl,
+    hideAddress: !args.lan && !args.direct,
     holochainPath: args.holochainPath ? args.holochainPath : undefined,
     lairPath: args.lairPath ? args.lairPath : undefined,
     holochainRustLog: args.holochainRustLog ? args.holochainRustLog : undefined,

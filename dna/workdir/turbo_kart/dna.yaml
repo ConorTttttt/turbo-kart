@@ -5,7 +5,9 @@
 manifest_version: "0"
 name: turbo_kart
 integrity:
-  network_seed: ~
+  # A network of its own: earlier ones hold players' IP addresses for good, under
+  # keys that names would be read by. See CHANGELOG 0.6.0.
+  network_seed: turbo-kart-rally-0.6
   properties: ~
   zomes:
     - name: turbo_kart_integrity

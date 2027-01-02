@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.6.0 (not released)
+
+Everyone needs this version: it starts a fresh network, and does not meet 0.5.x players.
+
+### Changed
+- Online races go through the game relay only, so racing shows nobody your IP address. Before, the
+  game connected racers directly when it could. `--direct` allows direct connections again: faster,
+  and the other racers can then see your address. One relay-only player is enough to keep a
+  connection relayed. If the relay is down, online races do not start.
+- A race accepts a clock uncertainty up to 150 ms instead of 60 ms, because a relayed round trip of
+  about 140 ms already measures 75 ms. This is a worst case: in the test at that distance both
+  screens agreed on GO to within a millisecond.
+- The player directory's rules refuse public IP addresses, so no app, changed or old, can store one.
+  `--lan` publishes only addresses of the local network.
+- New `gaming_directory` and `turbo_kart` networks, and a new player key for everyone. The earlier
+  directory keeps the addresses that 0.5.1 and older published, for good; with the old key, a
+  player's name here would lead to them. The signed results, ghost laps and player courses
+  networks are unchanged, but what a player saved there stays under their old key.
+- The profile folder is new too (`0.6.x`), so settings and courses kept only on this computer start
+  afresh. The old folder stays where it is.
+
+### Not covered
+- Holochain itself still connects players' computers directly, so another player with the right tools
+  can see the address of a computer that is online. Nothing is stored.
+- The relay's operator sees the addresses of everyone who uses it.
+
 ## 0.5.2 (test version) — 2027-01-01
 
 Everything below in one build. The version stays in 0.5.x, so an installed 0.5.0 or 0.5.1 keeps

@@ -2,6 +2,7 @@
 //! Sessions reuse this socket; readiness alone has no mesh accept loop.
 use std::sync::Arc;
 use std::path::Path;
+use crate::netmode::NetMode;
 use crate::protocol::{IpcError, IpcErrorCode};
 use holochain_moq_hdk_bridge::{HolochainPeerDirectory, unix_now_ms};
 use holochain_moq_protocol::{BindingSignature, EndpointKind, IrohHints, TransportIdentity, Endpoint, iroh_binding_payload};
@@ -11,12 +12,13 @@ use holochain_moq_protocol::{BindingSignature, EndpointKind, IrohHints, Transpor
 pub const RELAY_ONLINE_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 pub async fn bind(path: &Path) -> Result<Arc<iroh::Endpoint>, IpcError> {
-    bind_with(path, None).await
+    bind_with(path, &NetMode::Lan).await
 }
 
-/// [`bind`], optionally (E6.INTERNET) with one TLS iroh relay for hole
-/// punching, address discovery and relay fallback. `None` is v0.1: direct only.
-pub async fn bind_with(path: &Path, relay: Option<&iroh::RelayUrl>) -> Result<Arc<iroh::Endpoint>, IpcError> {
+/// [`bind`] in an explicit network mode (`netmode`). Relay-only Internet mode
+/// opens no UDP socket at all, so it has no port to keep.
+pub async fn bind_with(path: &Path, mode: &NetMode) -> Result<Arc<iroh::Endpoint>, IpcError> {
+    let relay = mode.relay();
     let fail = |e: String| IpcError::new(IpcErrorCode::ControlPlane, e);
     let key = match std::fs::read(path) {
         Ok(bytes) => {
@@ -61,17 +63,13 @@ pub async fn bind_with(path: &Path, relay: Option<&iroh::RelayUrl>) -> Result<Ar
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => 0,
         Err(e) => return Err(fail(format!("reading endpoint port: {e}"))),
     };
-    let reach = match relay {
-        None => holochain_moq_mesh_iroh::Reach::DirectOnly,
-        Some(url) => holochain_moq_mesh_iroh::Reach::DirectAndRelay(holochain_moq_mesh_iroh::RelayMap::from(url.clone())),
-    };
-    let mut config = holochain_moq_mesh_iroh::IrohConfig::new(reach);
+    let mut config = holochain_moq_mesh_iroh::IrohConfig::new(mode.reach());
     config.secret_key = Some(key);
-    config.bind_addr = Some((std::net::Ipv4Addr::UNSPECIFIED, port).into());
+    if !mode.hides_address() { config.bind_addr = Some((std::net::Ipv4Addr::UNSPECIFIED, port).into()); }
     let transport = holochain_moq_mesh_iroh::IrohMeshTransport::bind(config, "endpoint-readiness").await
         .map_err(|e| fail(format!("binding readiness endpoint: {e}")))?;
     let endpoint = transport.endpoint().clone();
-    if port == 0 {
+    if port == 0 && !mode.hides_address() {
         use std::io::Write;
         let actual = endpoint.addr().ip_addrs().find(|a| a.is_ipv4()).ok_or_else(|| fail("no bound IPv4 endpoint".into()))?.port();
         let mut opts = std::fs::OpenOptions::new(); opts.write(true).create_new(true);
@@ -103,6 +101,9 @@ pub async fn publish(endpoint: &iroh::Endpoint, directory: &HolochainPeerDirecto
 /// binding is unchanged.
 pub async fn publish_with(endpoint: &iroh::Endpoint, directory: &HolochainPeerDirectory, relay: Option<&iroh::RelayUrl>) -> Result<(), IpcError> {
     let hints = presence_hints(&endpoint.addr(), relay);
+    if hints.direct_addrs.is_empty() && hints.relay_urls.is_empty() {
+        return Err(IpcError::new(IpcErrorCode::RaceNotReady, "LAN mode needs a local network, and this computer has only public IP addresses, which are never published. Start without --lan"));
+    }
     let address = hints.to_address().map_err(|e| IpcError::new(IpcErrorCode::RaceNotReady, e.to_string()))?;
     let id = *endpoint.id().as_bytes();
     let agent = holochain_moq_node_agent(directory).await?;
@@ -114,13 +115,15 @@ pub async fn publish_with(endpoint: &iroh::Endpoint, directory: &HolochainPeerDi
 
 /// The dial hints to publish. The directory is public and keeps old records, so
 /// Internet mode publishes the configured relay only (even while it is still
-/// connecting), never an IP address. Players in one race still get a direct
-/// path: iroh exchanges addresses over the relayed, authenticated connection.
-/// LAN mode (`--lan`) has no relay, so the direct addresses are its only way to
-/// be reached and are published as in v0.1.
+/// connecting), never an IP address.
+/// LAN mode (`--lan`) has no relay, so it publishes the addresses it
+/// has inside its own network. The directory's rules refuse a public one.
 pub fn presence_hints(addr: &iroh::EndpointAddr, relay: Option<&iroh::RelayUrl>) -> IrohHints {
     match relay {
-        None => IrohHints { direct_addrs: addr.ip_addrs().map(ToString::to_string).collect(), relay_urls: vec![] },
+        None => IrohHints {
+            direct_addrs: addr.ip_addrs().filter(|a| holochain_moq_protocol::is_local_ip(a.ip())).map(ToString::to_string).collect(),
+            relay_urls: vec![],
+        },
         Some(url) => IrohHints { direct_addrs: vec![], relay_urls: vec![url.to_string()] },
     }
 }
@@ -170,6 +173,8 @@ mod tests {
         let lan = presence_hints(&addr, None);
         assert!(lan.relay_urls.is_empty());
         assert_eq!(lan.direct_addrs, addr.ip_addrs().map(ToString::to_string).collect::<Vec<_>>(), "LAN hints unchanged from v0.1");
+        let roaming = addr.clone().with_ip_addr("203.0.113.9:47801".parse().unwrap());
+        assert_eq!(presence_hints(&roaming, None), lan, "a public address is never published");
         let url: iroh::RelayUrl = "https://relay.example/".parse().unwrap();
         let inet = presence_hints(&addr, Some(&url));
         assert_eq!(inet.relay_urls, vec!["https://relay.example/".to_string()]);
@@ -195,7 +200,7 @@ mod tests {
         let (path, dir) = temp_key("down");
         let url: iroh::RelayUrl = "https://127.0.0.1:9/".parse().unwrap();
         let t0 = std::time::Instant::now();
-        let ep = bind_with(&path, Some(&url)).await.unwrap();
+        let ep = bind_with(&path, &NetMode::Internet { relay: url.clone(), allow_direct: false }).await.unwrap();
         assert!(t0.elapsed() < RELAY_ONLINE_WAIT + std::time::Duration::from_secs(5));
         assert!(!relay_connected(&ep));
         let hints = presence_hints(&ep.addr(), Some(&url));
@@ -212,7 +217,7 @@ mod tests {
     async fn internet_bind_registers_with_a_real_relay() {
         let url = crate::netmode::parse_relay_url(&std::env::var("TK_RELAY_PROBE_URL").unwrap()).unwrap();
         let (path, dir) = temp_key("inet");
-        let ep = bind_with(&path, Some(&url)).await.unwrap();
+        let ep = bind_with(&path, &NetMode::Internet { relay: url.clone(), allow_direct: false }).await.unwrap();
         assert!(relay_connected(&ep), "home relay {url} not connected");
         assert!(ep.addr().relay_urls().any(|u| *u == url));
         println!("[relay] bound {} with {:?}", ep.id(), ep.addr().addrs);

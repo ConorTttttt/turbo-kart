@@ -49,3 +49,8 @@ anyhow = { workspace = true }
 holochain-moq-kart-wire = { path = "../../../crates/kart-wire" }
 # E6.4: WP4 clock synchronisation and scheduled start.
 holochain-moq-clock = { path = "../../../crates/clock" }
+
+[dev-dependencies]
+# The in-process relay (self-signed) for the relay-only session tests.
+holochain-moq-mesh-iroh = { workspace = true, features = ["test-utils"] }
+iroh = { workspace = true, features = ["test-utils"] }

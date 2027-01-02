@@ -10,6 +10,15 @@ test('no option is Internet mode with the default relay', () => {
   assert.deepEqual(sidecarNetArgs(o), ['--relay-url', DEFAULT_GAME_RELAY_URL]);
 });
 
+test('the relay is the only path unless --direct', () => {
+  assert.equal(validateArgs({}).hideAddress, true);
+  const o = validateArgs({ direct: true });
+  assert.equal(o.hideAddress, false);
+  assert.deepEqual(sidecarNetArgs(o), ['--relay-url', DEFAULT_GAME_RELAY_URL, '--allow-direct']);
+  assert.equal(validateArgs({ lan: true }).hideAddress, false);
+  assert.throws(() => validateArgs({ lan: true, direct: true }), /always direct/);
+});
+
 test('--lan is LAN mode: no extra sidecar arguments; it cannot be combined with a relay', () => {
   const o = validateArgs({ profile: 'demo', lan: true });
   assert.equal(o.gameRelayUrl, undefined);

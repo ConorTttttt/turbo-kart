@@ -959,7 +959,7 @@ mod tests {
     #[test]
     fn clock_verdict_at_and_around_both_ceilings() {
         use crate::netmode::{INTERNET_TIER, LAN_TIER};
-        for (tier, ok, bad) in [(LAN_TIER, [0, 14_999, 15_000], [15_001, 30_000, 60_000]), (INTERNET_TIER, [15_001, 59_999, 60_000], [60_001, 120_000, u64::MAX])] {
+        for (tier, ok, bad) in [(LAN_TIER, [0, 14_999, 15_000], [15_001, 30_000, 60_000]), (INTERNET_TIER, [15_001, 149_999, 150_000], [150_001, 200_000, u64::MAX])] {
             for b in ok { assert!(clock_verdict(tier, b).is_ok(), "{} {b}", tier.name); }
             for b in bad {
                 let e = clock_verdict(tier, b).unwrap_err();
@@ -975,10 +975,10 @@ mod tests {
         let ready = |bound: u64| readiness_payload(&digest, bound);
         // Same admission, bound within tier.
         assert!(check_peer_readiness(LAN_TIER, &digest, "bob", &ready(15_000)).is_ok());
-        assert!(check_peer_readiness(INTERNET_TIER, &digest, "bob", &ready(60_000)).is_ok());
+        assert!(check_peer_readiness(INTERNET_TIER, &digest, "bob", &ready(150_000)).is_ok());
         // Mixed modes fail closed: a LAN host refuses a peer's Internet-tier bound.
         assert!(check_peer_readiness(LAN_TIER, &digest, "bob", &ready(15_001)).unwrap_err().contains("lan timing tier"));
-        assert!(check_peer_readiness(INTERNET_TIER, &digest, "bob", &ready(60_001)).is_err());
+        assert!(check_peer_readiness(INTERNET_TIER, &digest, "bob", &ready(150_001)).is_err());
         // Admission mismatch and malformed payloads are refused as before.
         assert!(check_peer_readiness(INTERNET_TIER, &[8u8; 32], "bob", &ready(1)).unwrap_err().contains("different admission"));
         assert!(check_peer_readiness(LAN_TIER, &digest, "bob", &digest).is_err());

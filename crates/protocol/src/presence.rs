@@ -21,6 +21,7 @@ use crate::advertisement::EndpointAdvertisement;
 use crate::endpoint::{EndpointKind, IrohHints};
 use serde::{Deserialize, Serialize};
 use std::fmt;
+use std::net::{IpAddr, SocketAddr};
 
 /// How long a presence (endpoint) advertisement is valid.
 pub const PRESENCE_TTL_MS: i64 = 120_000;
@@ -87,6 +88,8 @@ pub enum PresenceError {
     Ttl(i64),
     /// An iroh address that is not valid dial hints.
     Address,
+    /// An IP address that is reachable from the Internet, so it locates a person.
+    PublicIp,
 }
 
 impl fmt::Display for PresenceError {
@@ -98,21 +101,56 @@ impl fmt::Display for PresenceError {
                 "iroh endpoint advertisement valid for {t} ms, at most {MAX_PRESENCE_TTL_MS}"
             ),
             Self::Address => write!(f, "an iroh endpoint address must be valid dial hints"),
+            Self::PublicIp => write!(f, "the directory does not store public IP addresses"),
         }
     }
 }
 
 impl std::error::Error for PresenceError {}
 
-/// The directory's presence rule for an iroh endpoint advertisement: valid
-/// dial hints, and it must expire, within [`MAX_PRESENCE_TTL_MS`]. Other
-/// kinds are unaffected.
+/// Whether `ip` only means something inside its own network: loopback, private,
+/// link-local, unspecified, or carrier-grade NAT (also Tailscale) space. Every
+/// other address counts as public.
+pub fn is_local_ip(ip: IpAddr) -> bool {
+    match ip.to_canonical() {
+        IpAddr::V4(a) => {
+            let o = a.octets();
+            a.is_loopback()
+                || a.is_private()
+                || a.is_link_local()
+                || a.is_unspecified()
+                || (o[0] == 100 && o[1] & 0xc0 == 64)
+        }
+        // Unique local (fc00::/7) and link-local (fe80::/10).
+        IpAddr::V6(a) => {
+            a.is_loopback()
+                || a.is_unspecified()
+                || a.segments()[0] & 0xfe00 == 0xfc00
+                || a.segments()[0] & 0xffc0 == 0xfe80
+        }
+    }
+}
+
+/// The directory's presence rule. No endpoint of any kind may name a public IP
+/// address: the directory is readable by everyone and never forgets. An iroh
+/// endpoint advertisement must also hold valid dial hints, and it must expire,
+/// within [`MAX_PRESENCE_TTL_MS`].
 pub fn check_presence(ad: &EndpointAdvertisement) -> Result<(), PresenceError> {
     if ad.endpoint().kind != EndpointKind::Iroh {
-        return Ok(());
+        // `host:port`; a bare IP address is refused like one with a port.
+        let a = &ad.endpoint().address;
+        let ip = a.parse().map(|s: SocketAddr| s.ip()).or_else(|_| a.parse::<IpAddr>());
+        return match ip {
+            Ok(ip) if !is_local_ip(ip) => Err(PresenceError::PublicIp),
+            _ => Ok(()),
+        };
     }
-    if IrohHints::parse(&ad.endpoint().address).is_err() {
-        return Err(PresenceError::Address);
+    let hints = IrohHints::parse(&ad.endpoint().address).map_err(|_| PresenceError::Address)?;
+    for a in &hints.direct_addrs {
+        let a: SocketAddr = a.parse().map_err(|_| PresenceError::Address)?;
+        if !is_local_ip(a.ip()) {
+            return Err(PresenceError::PublicIp);
+        }
     }
     let Some(expires) = ad.expires_at else {
         return Err(PresenceError::NoExpiry);
@@ -159,6 +197,27 @@ mod tests {
         assert_eq!(check_presence(&garbage), Err(PresenceError::Address));
         // Other kinds keep their existing rules.
         check_presence(&ad(EndpointKind::Direct, 0, None)).unwrap();
+    }
+
+    #[test]
+    fn a_public_ip_address_is_refused_in_every_form() {
+        let check = |kind, address: &str| {
+            let mut a = ad(kind, 0, Some(PRESENCE_TTL_MS));
+            a.peer_endpoint.endpoint.address = address.into();
+            check_presence(&a)
+        };
+        for bad in ["203.0.113.7:4433", "8.8.8.8:1", "[2001:db8::1]:4433", "[::ffff:8.8.8.8]:1", "100.128.0.1:1", "172.32.0.1:1"] {
+            assert_eq!(check(EndpointKind::Iroh, &format!("relay:https://r/ ip:10.0.0.2:1 ip:{bad}")), Err(PresenceError::PublicIp), "{bad}");
+            assert_eq!(check(EndpointKind::Direct, bad), Err(PresenceError::PublicIp), "{bad}");
+        }
+        assert_eq!(check(EndpointKind::Direct, "8.8.8.8"), Err(PresenceError::PublicIp));
+        for ok in ["127.0.0.1:1", "10.0.0.2:1", "192.168.1.5:47801", "172.16.0.1:1", "169.254.1.1:1", "100.64.0.1:1", "[fd00::1]:1", "[fe80::1]:1", "[::1]:1"] {
+            check(EndpointKind::Iroh, &format!("ip:{ok}")).unwrap();
+            check(EndpointKind::Direct, ok).unwrap();
+        }
+        // Not an IP address, so not something a reader could dial or place.
+        assert_eq!(check(EndpointKind::Iroh, "ip:home.example:1"), Err(PresenceError::Address));
+        check(EndpointKind::Relay, "relay.example:4443").unwrap();
     }
 
     #[test]

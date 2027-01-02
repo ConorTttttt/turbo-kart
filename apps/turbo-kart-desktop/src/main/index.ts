@@ -62,7 +62,11 @@ kangarooCli
   )
   .option(
     '--game-relay-url <url>',
-    'https URL of the iroh relay the realtime game mesh uses for NAT traversal and relay fallback (Internet mode, the default; clock tier ≤ 60 ms). Default: https://dev-test-bootstrap2.holochain.org/ (not persisted across restarts).',
+    'https URL of the iroh relay the realtime game mesh uses (Internet mode, the default; clock tier ≤ 150 ms). Default: https://dev-test-bootstrap2.holochain.org/ (not persisted across restarts).',
+  )
+  .option(
+    '--direct',
+    'Internet mode, but also connect directly to other players. Faster, and other players can then see your IP address (not persisted across restarts).',
   )
   .option(
     '--lan',

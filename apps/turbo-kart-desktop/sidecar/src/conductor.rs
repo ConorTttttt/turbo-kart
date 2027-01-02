@@ -118,7 +118,7 @@ pub async fn connect_with(p: &Provision, id: &SigningIdentity, mode: &crate::net
         .ok_or_else(|| control_plane("platform", "missing directory cell"))?;
     platform_signer.add_credentials(platform_cell, SigningCredentials { signing_agent_key: id.agent.clone(), keypair: id.keypair.clone(), cap_secret: platform_secret.into() });
     let endpoint = match &p.endpoint_key_path {
-        Some(path) => Some(crate::readiness::bind_with(std::path::Path::new(path), mode.relay()).await?),
+        Some(path) => Some(crate::readiness::bind_with(std::path::Path::new(path), mode).await?),
         None => None,
     };
     let results = open_extra(&p.origin, p.results.as_ref(), id, zome_calls.clone(), RESULTS_ROLE, RESULTS_ZOME).await;

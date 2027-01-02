@@ -355,6 +355,7 @@ impl Session {
         }
         let tier = self.net.tier();
         let network = serde_json::json!({ "mode": self.net.name(), "relay": self.net.relay().map(|r| r.to_string()),
+            "hides_address": self.net.hides_address(),
             "relay_connected": self.net.relay().map(|_| crate::readiness::relay_connected(&self.endpoint)),
             "timing_tier": tier.name, "max_clock_uncertainty_ms": tier.max_error_bound_us as f64 / 1000.0 });
         let verified = self.authenticated.lock().unwrap();
@@ -752,7 +753,7 @@ mod tests {
         let (a,b)=(Session::start(bound[0].1.endpoint(),aa,1,txa).unwrap(),Session::start(bound[1].1.endpoint(),bb,1,txb).unwrap());
         wait(&a,&b).await;
         let st=a.status(0);
-        assert_eq!(st["network"],serde_json::json!({"mode":"lan","relay":null,"relay_connected":null,"timing_tier":"lan","max_clock_uncertainty_ms":15.0}));
+        assert_eq!(st["network"],serde_json::json!({"mode":"lan","relay":null,"hides_address":false,"relay_connected":null,"timing_tier":"lan","max_clock_uncertainty_ms":15.0}));
         assert_eq!(st["peers"][0]["path"],"direct");
         a.stop().await;b.stop().await;
     }
@@ -833,20 +834,105 @@ mod tests {
         a.stop().await;
     }
 
+    /// A TCP proxy before the relay that holds every chunk for `delay` plus up to
+    /// `jitter` in each direction, in order: a relay that far away.
+    async fn distant_relay(delay:Duration,jitter:Duration)->(iroh::RelayUrl,Box<dyn std::any::Any+Send>) {
+        use tokio::io::{AsyncReadExt,AsyncWriteExt};
+        let (_map,url,server)=iroh::test_utils::run_relay_server().await.unwrap();
+        let port=url.port().unwrap();
+        let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let near=listener.local_addr().unwrap().port();
+        let task=tokio::spawn(async move {loop {
+            let (c,_)=listener.accept().await.unwrap();
+            let s=tokio::net::TcpStream::connect(("127.0.0.1",port)).await.unwrap();
+            c.set_nodelay(true).unwrap();s.set_nodelay(true).unwrap();
+            let ((cr,cw),(sr,sw))=(c.into_split(),s.into_split());
+            for (mut r,mut w) in [(cr,sw),(sr,cw)] {
+                let (tx,mut rx)=mpsc::unbounded_channel::<(tokio::time::Instant,Vec<u8>)>();
+                tokio::spawn(async move {let mut b=vec![0;65536];while let Ok(n@1..)=r.read(&mut b).await {
+                    let late=jitter.mul_f64(rand::random::<f64>());
+                    if tx.send((tokio::time::Instant::now()+delay+late,b[..n].to_vec())).is_err() {break;}
+                }});
+                tokio::spawn(async move {while let Some((due,b))=rx.recv().await {tokio::time::sleep_until(due).await;if w.write_all(&b).await.is_err() {break;}}});
+            }
+        }});
+        (format!("https://localhost:{near}/").parse().unwrap(),Box::new((server,task)))
+    }
+    async fn relay_bound(reach:[Reach;2])->Vec<(String,IrohMeshTransport)> {
+        let mut out=Vec::new();
+        for (n,reach) in [1u8,2].into_iter().zip(reach) {
+            let name=holo_hash::AgentPubKey::from_raw_32(vec![n;32]).to_string();
+            let mut c=IrohConfig::new(reach);c.insecure_relay_tls=true;
+            let t=IrohMeshTransport::bind(c,&name).await.unwrap();
+            tokio::time::timeout(Duration::from_secs(10),t.endpoint().online()).await.expect("relay");
+            out.push((name,t));
+        }
+        out
+    }
+    fn via_relay(mut a:RaceAdmission,url:&iroh::RelayUrl)->RaceAdmission {
+        for m in &mut a.members {
+            let id=iroh::EndpointId::from_bytes(&m.endpoint_id).unwrap();
+            m.endpoints=vec![iroh_endpoint(&iroh::EndpointAddr::new(id).with_relay_url(url.clone())).unwrap()];
+        }
+        a
+    }
+    /// A race with the relay 130 ms away (round trip between the players, as the
+    /// public one measured) plus jitter: no address known to either side, both
+    /// clocks accepted, one schedule, and GO within the LAN budget.
+    #[tokio::test(flavor="multi_thread",worker_threads=4)]
+    async fn relay_only_race_starts_together_over_a_distant_relay() {
+        let (url,_relay)=distant_relay(Duration::from_millis(32),Duration::from_millis(4)).await;
+        let mode=crate::netmode::NetMode::Internet{relay:url.clone(),allow_direct:false};
+        let bound=relay_bound([mode.reach(),mode.reach()]).await;
+        for (_,t) in &bound { assert_eq!(t.endpoint().addr().ip_addrs().count(),0);assert!(t.endpoint().bound_sockets().is_empty(),"no UDP socket"); }
+        let (txa,_rxa)=mpsc::channel(64);let (txb,_rxb)=mpsc::channel(256);
+        let (a,b)=(Session::start_with(bound[0].1.endpoint(),via_relay(admission(&bound[0].0,&bound),&url),1,txa,&mode).unwrap(),
+            Session::start_with(bound[1].1.endpoint(),via_relay(admission(&bound[1].0,&bound),&url),1,txb,&mode).unwrap());
+        wait(&a,&b).await;
+        a.race.as_ref().unwrap().renderer_ready();b.race.as_ref().unwrap().renderer_ready();
+        let ra=race_until(&a,"host schedule",|r| r["schedule"].is_object()).await;
+        let rb=race_until(&b,"peer schedule",|r| r["schedule"].is_object()).await;
+        assert_eq!(ra["schedule"],rb["schedule"]);
+        let (sa,sb)=(a.status(0),b.status(0));
+        let (ta,tb)=(sa["race"]["start_in_ms"].as_f64().unwrap(),sb["race"]["start_in_ms"].as_f64().unwrap());
+        println!("[distant-relay] clock {} | peer rtt {} | GO differs by {:.1} ms, lead {ta:.0} ms",sb["race"]["clock"],sb["peers"][0]["rtt_ms"],(ta-tb).abs());
+        assert!((ta-tb).abs()<20.0,"start disagreement {} ms",(ta-tb).abs());
+        for s in [&sa,&sb] {assert_eq!(s["peers"][0]["path"],"relayed");assert_eq!(s["network"]["hides_address"],true);}
+        a.stop().await;b.stop().await;for (_,t) in bound {t.close().await;}
+    }
+    /// One relay-only player is enough: the other, who allows direct paths, never gets one to them.
+    #[tokio::test(flavor="multi_thread",worker_threads=4)]
+    async fn a_relay_only_player_stays_relayed_towards_one_who_allows_direct() {
+        let (url,_relay)=distant_relay(Duration::ZERO,Duration::ZERO).await;
+        let [hidden,open]=[false,true].map(|allow_direct| crate::netmode::NetMode::Internet{relay:url.clone(),allow_direct});
+        let bound=relay_bound([hidden.reach(),open.reach()]).await;
+        let (txa,_rxa)=mpsc::channel(64);let (txb,_rxb)=mpsc::channel(64);
+        let (a,b)=(Session::start_with(bound[0].1.endpoint(),via_relay(admission(&bound[0].0,&bound),&url),1,txa,&hidden).unwrap(),
+            Session::start_with(bound[1].1.endpoint(),via_relay(admission(&bound[1].0,&bound),&url),1,txb,&open).unwrap());
+        wait(&a,&b).await;
+        // Two open players on one machine go direct well within this.
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        for s in [&a,&b] {assert_eq!(s.status(0)["peers"][0]["path"],"relayed");}
+        let id=bound[0].1.endpoint().id();
+        let known=bound[1].1.endpoint().remote_info(id).await.expect("known peer");
+        assert!(known.addrs().all(|x| x.addr().is_relay()),"{known:?}");
+        a.stop().await;b.stop().await;for (_,t) in bound {t.close().await;}
+    }
+
     /// Network (ignored): two production-bound Internet-mode endpoints that know
     /// each other ONLY by the relay hint establish the authenticated session
-    /// (admission digests exchanged over it) and run the 60 ms clock tier.
+    /// (admission digests exchanged over it) and run the Internet clock tier.
     /// `TK_RELAY_PROBE_URL=https://dev-test-bootstrap2.holochain.org/ cargo test -p turbo-kart-sidecar -- --ignored --nocapture`
     #[tokio::test(flavor="multi_thread",worker_threads=4)]
     #[ignore = "network: set TK_RELAY_PROBE_URL"]
     async fn internet_session_via_relay_hint_only() {
         use crate::netmode::{parse_relay_url, NetMode};
         let url=parse_relay_url(&std::env::var("TK_RELAY_PROBE_URL").unwrap()).unwrap();
-        let mode=NetMode::Internet{relay:url.clone()};
+        let mode=NetMode::Internet{relay:url.clone(),allow_direct:false};
         let dir=std::env::temp_dir().join(format!("e6i-session-{}-{}",std::process::id(),rand::random::<u32>()));std::fs::create_dir(&dir).unwrap();
         let mut eps=Vec::new();
         for (i,name) in [1u8,2].map(|n| holo_hash::AgentPubKey::from_raw_32(vec![n;32]).to_string()).into_iter().enumerate() {
-            let ep=crate::readiness::bind_with(&dir.join(format!("{i}.key")),Some(&url)).await.unwrap();
+            let ep=crate::readiness::bind_with(&dir.join(format!("{i}.key")),&mode).await.unwrap();
             assert!(crate::readiness::relay_connected(&ep),"{name}: relay not connected");
             // Relay hint only: no direct address is advertised to the other side.
             let rec=iroh_endpoint(&iroh::EndpointAddr::new(ep.id()).with_relay_url(url.clone())).unwrap();
@@ -863,12 +949,12 @@ mod tests {
         tokio::time::timeout(Duration::from_secs(45),async {loop {if a.status(0)["state"]=="connected" && b.status(0)["state"]=="connected" {break;}tokio::time::sleep(Duration::from_millis(50)).await;}}).await.expect("authenticated session over the relay");
         println!("[relay-session] authenticated in {} ms; paths a={} b={}; rtt a={} b={}",t0.elapsed().as_millis(),a.status(0)["peers"][0]["path"],b.status(0)["peers"][0]["path"],a.status(0)["peers"][0]["rtt_ms"],b.status(0)["peers"][0]["rtt_ms"]);
         let net=b.status(0)["network"].clone();
-        assert_eq!((net["mode"].as_str(),net["timing_tier"].as_str(),net["max_clock_uncertainty_ms"].as_f64(),net["relay_connected"].as_bool()),(Some("internet"),Some("internet"),Some(60.0),Some(true)));
+        assert_eq!((net["mode"].as_str(),net["timing_tier"].as_str(),net["max_clock_uncertainty_ms"].as_f64(),net["relay_connected"].as_bool()),(Some("internet"),Some("internet"),Some(150.0),Some(true)));
         // The joiner's clock estimate arrives under the Internet tier.
         let clock=tokio::time::timeout(Duration::from_secs(40),async {loop {let c=b.status(0)["race"]["clock"].clone(); if !c.is_null() {break c;} tokio::time::sleep(Duration::from_millis(100)).await;}}).await.unwrap_or_else(|_| panic!("joiner clock estimate; race {}",b.status(0)["race"]));
         println!("[relay-session] joiner clock {clock}");
         assert_eq!(clock["tier"],"internet");
-        assert!(clock["error_bound_ms"].as_f64().unwrap()<=60.0);
+        assert!(clock["error_bound_ms"].as_f64().unwrap()<=150.0);
         a.stop().await;b.stop().await;
         std::fs::remove_dir_all(dir).unwrap();
     }

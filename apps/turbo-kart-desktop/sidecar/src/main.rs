@@ -13,7 +13,7 @@ use std::io::BufRead;
 use turbo_kart_sidecar::{conductor, netmode, protocol, server, slot, transport};
 
 fn usage() -> ! {
-    eprintln!("usage: kart-net-sidecar --endpoint <path> [--relay-url <https url>]   (session key on stdin)");
+    eprintln!("usage: kart-net-sidecar --endpoint <path> [--relay-url <https url> [--allow-direct]]   (session key on stdin)");
     std::process::exit(2);
 }
 
@@ -28,7 +28,7 @@ fn main() {
         }
     };
     match mode.relay() {
-        Some(r) => eprintln!("kart-net-sidecar: network mode internet (game relay {r}, clock tier <= {} ms)", mode.tier().max_error_bound_us / 1000),
+        Some(r) => eprintln!("kart-net-sidecar: network mode internet ({}, game relay {r}, clock tier <= {} ms)", if mode.hides_address() { "relay only" } else { "direct allowed" }, mode.tier().max_error_bound_us / 1000),
         None => eprintln!("kart-net-sidecar: network mode lan (direct only, clock tier <= {} ms)", mode.tier().max_error_bound_us / 1000),
     }
     let mut key = String::new();

@@ -130,6 +130,7 @@ async function main() {
   if (fs.existsSync(expected)) assert.deepEqual(a.dna, JSON.parse(fs.readFileSync(expected, 'utf-8')));
   assert.deepEqual(a.dna, b.dna); assert.deepEqual(a.dna, c.dna);
   pass('all players are on the same network', a.dna);
+  await noPublicAddress(a);
 
   const lobby = (await a.call('lobby_create', { name: 'Records', capacity: 3, track_id: TRACK, class: '100cc', laps: 1, character_id: 'rex', invite_code: null, relay_urls: [] })).lobby_id;
   await until('bob joins', 90_000, () => b.call('lobby_join', { lobby_id: lobby, character_id: 'zippy', invite_code: null }), 1000);
@@ -143,6 +144,7 @@ async function main() {
   await until('GO', 60_000, async () => { const t = (await a.call('session_status')).race.start_in_ms; return t != null && t < 0; }, 100);
   const go = Date.now();
   pass('all players are racing');
+  await connections([a, b, c]);
 
   const members: string[] = st.members.map((m: any) => m.agent), ia = members.indexOf(a.me), ib = members.indexOf(b.me), ic = members.indexOf(c.me);
   let seq = 0;
@@ -231,6 +233,31 @@ async function main() {
   await ghosts(a, b, c);
   await Promise.all([a, b, c].map((p) => p.call('session_stop')));
   await playerCourses(a, b, c);
+  await connections([a, b, c]);
+}
+/** Straight to the zome, past the sidecar: the directory's own rules refuse a public IP address. */
+async function noPublicAddress(p: Player) {
+  const { port } = await p.admin.attachAppInterface({ allowed_origins: 'forge' });
+  const { token } = await p.admin.issueAppAuthenticationToken({ installed_app_id: 'gaming_platform' });
+  const ws = await AppWebsocket.connect({ url: new URL(`ws://127.0.0.1:${port}`), token, wsClientOptions: { origin: 'forge' } });
+  await p.admin.authorizeSigningCredentials((ws.cachedAppInfo!.cell_info.gaming_directory[0] as any).value.cell_id);
+  const now = Date.now();
+  const publish = (kind: string, address: string) => ws.callZome({ role_name: 'gaming_directory', zome_name: 'moq_directory', fn_name: 'publish_endpoint_advertisement', payload: {
+    peer_endpoint: { agent: p.me, endpoint: { kind, address, transport_identity: { fingerprint: Array(32).fill(7) } } }, published_at: now, expires_at: now + 60_000 } });
+  await assert.rejects(publish('Iroh', 'relay:https://relay.example/ ip:203.0.113.7:4433'), /public IP/);
+  await assert.rejects(publish('Direct', '203.0.113.7:4433'), /public IP/);
+  await publish('Direct', '192.168.1.7:4433');
+  pass('the directory refuses a public IP address, and takes a local one');
+}
+/** How each Holochain reaches the others: a direct connection tells them its IP address. */
+async function connections(players: Player[]) {
+  const all = await Promise.all(players.map(async (p) => {
+    const s: any = await p.admin.dumpNetworkStats();
+    return ((s.transport_stats ?? s).connections as any[]).map((c) => c.is_direct as boolean);
+  }));
+  const direct = all.flat().filter(Boolean).length, relayed = all.flat().length - direct;
+  assert.ok(direct + relayed > 0);
+  pass('Holochain connections', { direct, relayed });
 }
 /** Laps to race against: driven alone, with no lobby and no session. */
 async function ghosts(a: Player, b: Player, c: Player) {
